@@ -1,0 +1,133 @@
+package app
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"github.com/tnurhidayah24/golang-migration/app/config"
+	"github.com/tnurhidayah24/golang-migration/app/database/migration"
+	repo "github.com/tnurhidayah24/golang-migration/app/database/repo/auth"
+	auth "github.com/tnurhidayah24/golang-migration/app/service/auth"
+	"github.com/tnurhidayah24/golang-migration/app/utils"
+	"io"
+	"net/http/httptest"
+	"os"
+	"testing"
+	"time"
+)
+
+func TestPostgresFlow(t *testing.T) {
+	if os.Getenv("RUN_ISOLATED_DB_TEST") != "1" {
+		t.Skip("use compose.test.yaml")
+	}
+	cfg := config.Config{
+		Database: config.Database{Host: "testdb", Port: "5432", User: "postgres", Password: "disposable", Name: "starter_test", SSLMode: "disable"},
+		API:      config.API{Development: true, QueryTimeout: 5 * time.Second, RequestLimit: 120, LoginLimit: 5},
+		Auth:     config.Auth{Key: bytes.Repeat([]byte{9}, 32), SessionTTL: time.Hour, AccessTTL: time.Minute},
+	}
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.pool.Close()
+	db, err := utils.ConnectDB(cfg.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, _ := db.DB()
+	defer pool.Close()
+	if err := migration.Run(db, "down", io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if err := migration.Run(db, "down", io.Discard); err == nil {
+		t.Fatal("baseline rollback must be blocked")
+	}
+	if err := migration.Run(db, "check", io.Discard); err == nil {
+		t.Fatal("pending migration must block production startup")
+	}
+	const email = "local@example.com"
+	const password = "temporary-test-password"
+	if err := auth.CreateUser(context.Background(), repo.New(db), email, []byte(password)); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{"up", "down", "up", "check"} {
+		if err := migration.Run(db, cmd, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{"/health", "/ready"} {
+		w := httptest.NewRecorder()
+		a.server.Handler.ServeHTTP(w, httptest.NewRequest("GET", path, nil))
+		if w.Code != 200 {
+			t.Fatal(path, w.Code)
+		}
+	}
+	call := func(query string, vars map[string]any, token string, status int) map[string]any {
+		t.Helper()
+		b, _ := json.Marshal(map[string]any{"query": query, "variables": vars})
+		req := httptest.NewRequest("POST", "/", bytes.NewReader(b))
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		a.server.Handler.ServeHTTP(w, req)
+		if w.Code != status || w.Header().Get("X-Request-ID") == "" {
+			t.Fatalf("expected %d, got %d", status, w.Code)
+		}
+		var body struct {
+			Data   map[string]any
+			Errors []struct{ Extensions map[string]any }
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if status != 200 {
+			return body.Errors[0].Extensions
+		}
+		return body.Data
+	}
+	const login = "mutation Login($input:LoginInput!){login(input:$input){access_token refresh_token}}"
+	vars := map[string]any{"input": map[string]any{"email": email, "password": password}}
+	const list = "{view_testing{id name}}"
+	wrong := map[string]any{"input": map[string]any{"email": email, "password": "wrong-password-example"}}
+	if call(login, wrong, "", 401)["code"] != "INVALID_CREDENTIALS" {
+		t.Fatal("invalid login error")
+	}
+	call(list, nil, "", 401)
+	call("{__schema{queryType{name}}}", nil, "", 401)
+	tokens := call(login, vars, "", 200)["login"].(map[string]any)
+	access := tokens["access_token"].(string)
+	if len(call(list, nil, access, 200)["view_testing"].([]any)) != 1 {
+		t.Fatal("legacy list changed")
+	}
+	if err := db.Exec("INSERT INTO testing.testings(name,testing_type_id) VALUES ('Other',1), ('Zoo',1)").Error; err != nil {
+		t.Fatal(err)
+	}
+	second := call(`{testing_page(page:2,limit:1,sort_by:"name",sort_order:DESC){data{name} pagination{total_data total_page}}}`, nil, access, 200)["testing_page"].(map[string]any)
+	if second["data"].([]any)[0].(map[string]any)["name"] != "Testing 1" || second["pagination"].(map[string]any)["total_page"] != float64(3) {
+		t.Fatal("sorting or offset failed")
+	}
+	call("{__schema{queryType{name}}}", nil, access, 200)
+	call("{testing_page(limit:101){data{id}}}", nil, access, 400)
+	result := call(`{testing_page(page:1,limit:1,search:"TESTING",sort_by:"name",sort_order:DESC,testing_type_id:1){data{id testing_type{id name}} pagination{total_data total_page}}}`, nil, access, 200)["testing_page"].(map[string]any)
+	if result["pagination"].(map[string]any)["total_data"] != float64(1) || result["data"].([]any)[0].(map[string]any)["testing_type"].(map[string]any)["name"] != "Testing Hello" {
+		t.Fatal("page or type mismatch")
+	}
+	const refresh = "mutation Refresh($token:String!){refreshToken(refresh_token:$token){access_token refresh_token}}"
+	old := map[string]any{"token": tokens["refresh_token"]}
+	next := call(refresh, old, "", 200)["refreshToken"].(map[string]any)
+	call(refresh, old, "", 401)
+	call(list, nil, next["access_token"].(string), 401)
+	access = call(login, vars, "", 200)["login"].(map[string]any)["access_token"].(string)
+	call("mutation {logout{success}}", nil, access, 200)
+	call(list, nil, access, 401)
+	cfg.API.Development = false
+	prod, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prod.pool.Close()
+	a = prod
+	call("{__schema{queryType{name}}}", nil, "", 400)
+}

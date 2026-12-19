@@ -9,12 +9,13 @@ import (
 )
 
 func ViewTestingSchema() *graphql.Field {
-	return &graphql.Field{
-		Type:        testingTypeDef.GetTestingList("testing"),
-		Description: "Mengambil data di schema testing",
-		Resolve: func(params graphql.ResolveParams) (interface{}, error) {
-			DefineTestingResolver := params.Context.Value(context.TestingResolverKey).(testingResolver.TestingResolver)
-			return DefineTestingResolver.GetTestingResolver(params)
-		},
+	return &graphql.Field{Type: graphql.NewList(testingTypeDef.Testing), Description: "Daftar testing", Args: testingTypeDef.ListArgs(100), Resolve: resolveList(false)}
+}
+func TestingPageSchema() *graphql.Field {
+	return &graphql.Field{Type: testingTypeDef.Page, Description: "Daftar testing dan informasi halaman", Args: testingTypeDef.ListArgs(10), Resolve: resolveList(true)}
+}
+func resolveList(paged bool) graphql.FieldResolveFn {
+	return func(p graphql.ResolveParams) (any, error) {
+		return p.Context.Value(context.TestingResolverKey).(testingResolver.TestingResolver).Resolve(p, paged)
 	}
 }

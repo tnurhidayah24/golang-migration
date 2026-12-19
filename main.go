@@ -2,63 +2,87 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"log"
-	"os"
-
 	"github.com/tnurhidayah24/golang-migration/app"
 	"github.com/tnurhidayah24/golang-migration/app/config"
+	"github.com/tnurhidayah24/golang-migration/app/database/migration"
 	repo "github.com/tnurhidayah24/golang-migration/app/database/repo/auth"
+	"github.com/tnurhidayah24/golang-migration/app/database/seeder"
+	"github.com/tnurhidayah24/golang-migration/app/logger"
 	auth "github.com/tnurhidayah24/golang-migration/app/service/auth"
 	"github.com/tnurhidayah24/golang-migration/app/utils"
 	"golang.org/x/term"
+	"io"
+	"log/slog"
+	"os"
 )
 
 func main() {
-	if len(os.Args) > 1 {
-		cfg, err := config.LoadDatabase()
+	logger.Init()
+	if err := run(os.Args[1:]); err != nil {
+		slog.Error("command_failed", "error", err)
+		os.Exit(1)
+	}
+}
+func run(args []string) error {
+	if len(args) == 0 {
+		cfg, err := config.Load()
 		if err != nil {
-			log.Fatal(err)
+			return err
 		}
-		if len(os.Args) == 4 && os.Args[1] == "set-role" {
-			db, err := utils.ConnectDB(cfg)
-			if err != nil {
-				log.Fatal(err)
-			}
-			if err := auth.SetRole(context.Background(), repo.New(db), os.Args[2], os.Args[3]); err != nil {
-				log.Fatal(err)
-			}
-			fmt.Println("Role updated")
-			return
+		a, err := app.New(cfg)
+		if err != nil {
+			return err
 		}
-		if len(os.Args) != 3 || os.Args[1] != "create-user" {
-			log.Fatal("usage: create-user EMAIL | set-role EMAIL ROLE")
+		return a.Run()
+	}
+	cfg, err := config.LoadDatabase()
+	if err != nil {
+		return err
+	}
+	db, err := utils.ConnectDB(cfg)
+	if err != nil {
+		return err
+	}
+	pool, err := db.DB()
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if len(args) == 2 && args[0] == "migrate" {
+		if err := migration.Run(db, args[1], os.Stdout); err != nil {
+			return err
 		}
+		if args[1] != "status" {
+			fmt.Println("Migration complete")
+		}
+		return nil
+	}
+	if err := migration.Run(db, "check", io.Discard); err != nil {
+		return err
+	}
+	switch {
+	case len(args) == 1 && args[0] == "seed":
+		return seeder.Seed(db)
+	case len(args) == 3 && args[0] == "set-role":
+		if err := auth.SetRole(context.Background(), repo.New(db), args[1], args[2]); err != nil {
+			return err
+		}
+		fmt.Println("Role updated")
+	case len(args) == 2 && args[0] == "create-user":
 		fmt.Print("Password (15-256 bytes): ")
 		password, err := term.ReadPassword(int(os.Stdin.Fd()))
 		fmt.Println()
 		if err != nil {
-			log.Fatal(err)
+			return err
 		}
-		db, err := utils.ConnectDB(cfg)
-		if err != nil {
-			log.Fatal(err)
-		}
-		if err := auth.CreateUser(context.Background(), repo.New(db), os.Args[2], password); err != nil {
-			log.Fatal(err)
+		if err := auth.CreateUser(context.Background(), repo.New(db), args[1], password); err != nil {
+			return err
 		}
 		fmt.Println("User created")
-		return
+	default:
+		return errors.New("usage: migrate up|down|status | seed | create-user EMAIL | set-role EMAIL ROLE")
 	}
-	cfg, err := config.Load()
-	if err != nil {
-		log.Fatal(err)
-	}
-	a, err := app.New(cfg)
-	if err != nil {
-		log.Fatal(err)
-	}
-	if err := a.Run(); err != nil {
-		log.Fatal(err)
-	}
+	return nil
 }

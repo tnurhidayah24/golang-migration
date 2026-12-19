@@ -8,7 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
-	"net/mail"
+	"github.com/tnurhidayah24/golang-migration/app/validation"
 	"strconv"
 	"strings"
 	"time"
@@ -50,9 +50,9 @@ type Tokens struct {
 }
 
 func SetRole(ctx context.Context, r *repo.Repository, email, role string) error {
-	email = strings.ToLower(strings.TrimSpace(email))
+	email, err := validation.Email(email)
 	role = strings.TrimSpace(role)
-	if email == "" || role == "" {
+	if err != nil || !validation.Role(role) {
 		return exception.ErrValidation
 	}
 	return r.SetRole(ctx, email, role)
@@ -74,9 +74,8 @@ func passwordHash(password, salt []byte) []byte {
 }
 
 func CreateUser(ctx context.Context, r *repo.Repository, email string, password []byte) error {
-	email = strings.ToLower(strings.TrimSpace(email))
-	addr, err := mail.ParseAddress(email)
-	if err != nil || addr.Address != email || len(email) > 254 || len(password) < 15 || len(password) > 256 {
+	email, err := validation.Email(email)
+	if err != nil || !validation.Password(password) {
 		return errors.New("enter a valid email and a password of 15-256 bytes")
 	}
 	salt := make([]byte, 16)
@@ -87,10 +86,11 @@ func CreateUser(ctx context.Context, r *repo.Repository, email string, password 
 }
 
 func (a *Service) Login(ctx context.Context, email, password string) (*Tokens, error) {
-	if len(email) > 254 || len(password) > 256 {
+	email, err := validation.Email(email)
+	if err != nil || !validation.Password([]byte(password)) {
 		return nil, exception.ErrCredentials
 	}
-	user, err := a.repo.User(ctx, strings.ToLower(strings.TrimSpace(email)))
+	user, err := a.repo.User(ctx, email)
 	if err != nil && !errors.Is(err, exception.ErrNotFound) {
 		return nil, err
 	}
@@ -117,7 +117,7 @@ func (a *Service) Login(ctx context.Context, email, password string) (*Tokens, e
 }
 
 func (a *Service) Refresh(ctx context.Context, old string) (*Tokens, error) {
-	if len(old) != 43 {
+	if !validation.Refresh(old) {
 		return nil, exception.ErrRefresh
 	}
 	refresh, err := randomToken()

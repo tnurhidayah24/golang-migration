@@ -9,6 +9,7 @@ import (
 
 func initRootQuery(middleware *context.Access) graphql.ObjectConfig {
 	queryFields := graphql.Fields{
+		"testing_page": middleware.Auth(testingSchema.TestingPageSchema()),
 		"view_testing": middleware.Auth(testingSchema.ViewTestingSchema()),
 	}
 	return graphql.ObjectConfig{

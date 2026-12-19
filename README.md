@@ -26,7 +26,60 @@ docker compose exec app ./golang-migration create-user kamu@example.com
 Masukkan password unik sepanjang 15–256 byte saat diminta. Input disembunyikan.
 Perintah ini hanya membuat akun baru. Email yang sudah ada tidak ditimpa.
 Untuk Go lokal gunakan `docker compose stop app`, `docker compose up -d db`,
-`go run . create-user kamu@example.com`, lalu `go run .`.
+`go run . migrate up`, `go run . create-user kamu@example.com`, lalu `go run .`.
+
+## Migrasi dan data contoh
+
+Development otomatis menjalankan migrasi yang belum diterapkan dan seeder
+pada startup. Production memeriksa versi dan menolak startup jika tertinggal.
+Jalankan urutan berikut untuk deployment dengan Compose:
+
+```powershell
+docker compose build app
+docker compose up -d --wait db
+docker compose run --rm --no-deps app ./golang-migration migrate status
+docker compose run --rm --no-deps app ./golang-migration migrate up
+docker compose up -d --wait app
+```
+
+Pada aplikasi yang berjalan, gunakan `docker compose exec app ./golang-migration migrate status`.
+Perintah CLI `seed` mengisi data contoh secara eksplisit. Untuk rollback, hentikan
+app dan jalankan `docker compose run --rm --no-deps app ./golang-migration migrate down`.
+Perintah tersebut membatalkan satu versi. Baseline 001 mengadopsi tabel lama
+dan tidak bisa dihapus dengan down. Versi 002 menambah indeks filter jenis.
+Riwayat tersimpan di `public.golang_migrations`. Tambahkan file SQL baru
+di `app/database/migration/table` atau `view`, kemudian tambahkan entri terakhir
+di `migration.go`. Jangan mengubah urutan atau isi migrasi yang sudah diterapkan.
+
+## Hot reload, log, dan kesehatan
+
+Untuk menjalankan Air di Docker Desktop, gunakan PowerShell:
+
+```powershell
+docker compose -f compose.yaml -f compose.dev.yaml up -d --build
+docker compose logs -f app
+```
+
+Air memantau file Go dan SQL di `app` serta main.go dan modul Go. Mode ini
+memaksa development. Binary CLI berada di `./tmp/golang-migration` dalam
+container Air. Setelah perubahan .env atau dependensi, ulangi perintah build.
+Kembali ke image biasa dengan `docker compose up -d --build`.
+
+Log JSON menyertakan request_id, method, route, status dan duration_ms.
+Header X-Request-ID menghubungkan respons dengan log. GET /health memeriksa
+proses dan GET /ready memeriksa PostgreSQL (503 jika tidak siap).
+Saat menerima SIGTERM atau Ctrl+C, server memberi request aktif hingga
+15 detik untuk selesai sebelum koneksi ditutup.
+
+## Pengujian
+
+`go test ./...` menjalankan unit test. Pengujian integrasi menggunakan
+PostgreSQL sementara di proyek Compose terpisah tanpa port host:
+
+```powershell
+docker compose -f compose.test.yaml up --build --exit-code-from tests --attach tests
+docker compose -f compose.test.yaml down
+```
 
 ## Login
 
@@ -79,6 +132,23 @@ Di HTTP HEADERS masukkan access_token hasil login.
 
 Secara default, semua akun aktif dapat membaca `view_testing` hingga 100 baris.
 Docs dan Schema tersedia di development setelah autentikasi.
+
+Untuk hasil dengan metadata halaman gunakan query berikut.
+
+```graphql
+{
+  testing_page(page: 1, limit: 10, search: "Testing", sort_by: "name", sort_order: ASC) {
+    data { id name testing_type { id name } }
+    pagination { current_page limit total_page total_data }
+  }
+}
+```
+
+Kedua query menerima page (1–1000000), limit (1–100), search (maksimum
+100 karakter, pencarian literal tanpa membedakan kapital), testing_type_id
+(positif), sort_by (id, name, created_at, testing_type_id), dan sort_order
+(ASC atau DESC). Default limit adalah 10 untuk testing_page dan 100 untuk
+view_testing. DataLoader menggabungkan pencarian testing_type per request.
 
 ## Refresh token
 

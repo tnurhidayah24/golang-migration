@@ -1,8 +1,14 @@
-FROM golang:1.25-alpine AS build
+FROM golang:1.25-alpine AS modules
 
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
+FROM modules AS development
+RUN go install github.com/air-verse/air@v1.61.7
+RUN ln -s /src/tmp/golang-migration /src/golang-migration
+CMD ["air", "-c", ".air.toml"]
+
+FROM modules AS build
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -o /out/golang-migration .
 

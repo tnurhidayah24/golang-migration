@@ -1,14 +1,22 @@
 package app
 
 import (
+	stdctx "context"
+	"database/sql"
+	"errors"
 	"fmt"
-	"log"
+	"io"
+	"log/slog"
 	"net/http"
+	"os"
+	"os/signal"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/tnurhidayah24/golang-migration/app/config"
 	"github.com/tnurhidayah24/golang-migration/app/context"
-	viewsMigration "github.com/tnurhidayah24/golang-migration/app/database/migration/view"
+	"github.com/tnurhidayah24/golang-migration/app/database/migration"
 	authRepo "github.com/tnurhidayah24/golang-migration/app/database/repo/auth"
 	testingRepo "github.com/tnurhidayah24/golang-migration/app/database/repo/testing"
 	"github.com/tnurhidayah24/golang-migration/app/database/seeder"
@@ -16,6 +24,7 @@ import (
 	auth "github.com/tnurhidayah24/golang-migration/app/graphql/resolver/auth"
 	testingResolver "github.com/tnurhidayah24/golang-migration/app/graphql/resolver/testing"
 	"github.com/tnurhidayah24/golang-migration/app/graphql/schema"
+	"github.com/tnurhidayah24/golang-migration/app/logger"
 	authService "github.com/tnurhidayah24/golang-migration/app/service/auth"
 	testingService "github.com/tnurhidayah24/golang-migration/app/service/testing"
 	"github.com/tnurhidayah24/golang-migration/app/utils"
@@ -24,15 +33,34 @@ import (
 	"github.com/graphql-go/handler"
 )
 
-type App struct{ server *http.Server }
+type App struct {
+	server   *http.Server
+	pool     *sql.DB
+	draining atomic.Bool
+}
 
 func New(cfg config.Config) (*App, error) {
 	db, err := utils.ConnectDB(cfg.Database)
 	if err != nil {
 		return nil, fmt.Errorf("database initialization: %w", err)
 	}
-	if err := viewsMigration.ViewsMigration(db); err != nil {
-		return nil, fmt.Errorf("view migration: %w", err)
+	pool, err := db.DB()
+	if err != nil {
+		return nil, err
+	}
+	initialized := false
+	defer func() {
+		if !initialized {
+			pool.Close()
+		}
+	}()
+	a := &App{pool: pool}
+	action := "check"
+	if cfg.API.Development {
+		action = "up"
+	}
+	if err := migration.Run(db, action, io.Discard); err != nil {
+		return nil, fmt.Errorf("migration: %w", err)
 	}
 	if cfg.API.Development {
 		if err := seeder.Seed(db); err != nil {
@@ -49,7 +77,17 @@ func New(cfg config.Config) (*App, error) {
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	router.SetTrustedProxies(nil)
-	router.Use(gin.CustomRecovery(func(c *gin.Context, _ any) { c.Abort(); exception.Write(c.Writer, exception.ErrInternal) }))
+	router.Use(logger.Requests, gin.CustomRecoveryWithWriter(io.Discard, func(c *gin.Context, _ any) { c.Abort(); exception.Write(c.Writer, exception.ErrInternal) }))
+	router.GET("/health", func(c *gin.Context) { c.JSON(200, gin.H{"status": "ok"}) })
+	router.GET("/ready", func(c *gin.Context) {
+		ctx, cancel := stdctx.WithTimeout(c.Request.Context(), 2*time.Second)
+		defer cancel()
+		if a.draining.Load() || pool.PingContext(ctx) != nil {
+			c.JSON(503, gin.H{"status": "unavailable"})
+			return
+		}
+		c.JSON(200, gin.H{"status": "ready"})
+	})
 	router.POST("/", gin.WrapH(api))
 	if cfg.API.Development {
 		playground := handler.New(&handler.Config{Schema: &gqlSchema, Playground: true})
@@ -66,11 +104,42 @@ func New(cfg config.Config) (*App, error) {
 			playground.ServeHTTP(c.Writer, c.Request)
 		})
 	}
-	server := &http.Server{Addr: cfg.API.Address, Handler: router,
-		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: cfg.API.QueryTimeout + 15*time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
-	return &App{server: server}, nil
+	server := &http.Server{
+		Addr:              cfg.API.Address,
+		Handler:           router,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      cfg.API.QueryTimeout + 15*time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 << 10,
+	}
+	a.server = server
+	initialized = true
+	return a, nil
 }
+
 func (a *App) Run() error {
-	log.Println("GraphQL listening on", a.server.Addr)
-	return a.server.ListenAndServe()
+	ctx, stop := signal.NotifyContext(stdctx.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	defer a.pool.Close()
+	done := make(chan error, 1)
+	go func() { done <- a.server.ListenAndServe() }()
+	slog.Info("server_start", "address", a.server.Addr)
+	select {
+	case err := <-done:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
+	case <-ctx.Done():
+		a.draining.Store(true)
+		slog.Info("server_draining")
+		shutdown, cancel := stdctx.WithTimeout(stdctx.Background(), 15*time.Second)
+		defer cancel()
+		if err := a.server.Shutdown(shutdown); err != nil {
+			a.server.Close()
+			return err
+		}
+		return nil
+	}
 }

@@ -182,6 +182,7 @@ func GraphQL(schema graphql.Schema, policies Policies, resolver testingResolver.
 				return
 			}
 		}
+		ctx = resolver.WithLoader(ctx)
 		ctx = context.WithValue(ctx, TestingResolverKey, resolver)
 		ctx = context.WithValue(ctx, AuthResolverKey, authResolver)
 		result := graphql.Do(graphql.Params{Schema: schema, RequestString: req.Query, OperationName: req.OperationName, VariableValues: req.Variables, Context: ctx})
