@@ -24,7 +24,7 @@ services:
       DB_PASSWORD: ${DB_PASSWORD:-postgres}
       DB_NAME: ${DB_NAME:-postgres}
       ACTIVE_PORT: 8000
-      API_TOKEN: ${API_TOKEN:-}
+      JWT_SECRET: ${JWT_SECRET:-}
       APP_ENV: ${APP_ENV:-production}
       BIND_HOST: 0.0.0.0
     ports:

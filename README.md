@@ -1,75 +1,173 @@
-# Go GraphQL lokal
+# Go GraphQL dan PostgreSQL
 
-Gunakan Docker Desktop dan PowerShell dari direktori proyek. Jika sudah ada
-`.env` dengan `API_TOKEN`, langsung lanjut ke langkah menjalankan aplikasi.
+## Menjalankan aplikasi
 
-## Konfigurasi pertama
-
-Perintah ini membuat token acak 32 byte dan mengaktifkan editor lokal.
+Dari PowerShell di folder proyek, buat konfigurasi hanya untuk instalasi baru.
+Jika `.env` sudah berisi `JWT_SECRET`, lewati langkah ini.
 
 ```powershell
 if (Test-Path .env) { throw "File .env sudah ada" }
 $bytes = New-Object byte[] 32
 [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
-$token = [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
-(Get-Content .env.example) -replace '^API_TOKEN=$', ("API_TOKEN=" + $token) | Set-Content -Encoding ascii .env
+$key = [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
+(Get-Content .env.example) -replace '^JWT_SECRET=$', ("JWT_SECRET=" + $key) | Set-Content -Encoding ascii .env
 ```
 
-Simpan token secara privat. Output `docker compose config` dan inspeksi
-container dapat menampilkan token. Gunakan `docker compose config --quiet`
-untuk memeriksa konfigurasi tanpa mencetak nilainya.
-
-## Menjalankan aplikasi
+Untuk migrasi dari versi API_TOKEN, buat kunci acak baru dengan cara di atas,
+lalu ganti baris API_TOKEN di .env dengan JWT_SECRET tanpa menimpa pengaturan lain.
+Jangan memakai kembali token lama. JWT_SECRET hanya untuk server. Jangan
+menyalinnya ke klien atau membagikan keluaran `docker compose config`.
 
 ```powershell
 docker compose up -d --build
+docker compose exec app ./golang-migration create-user kamu@example.com
 ```
 
-Untuk menjalankan Go di Windows dengan PostgreSQL di Docker, hentikan
-container aplikasi dengan `docker compose stop app`, jalankan
-`docker compose up -d db`, lalu `go run .`.
+Masukkan password unik sepanjang 15–256 byte saat diminta. Input disembunyikan.
+Perintah ini hanya membuat akun baru. Email yang sudah ada tidak ditimpa.
+Untuk Go lokal gunakan `docker compose stop app`, `docker compose up -d db`,
+`go run . create-user kamu@example.com`, lalu `go run .`.
 
-Buka http://localhost:8000/ dan klik **HTTP HEADERS** di bawah editor GraphQL Playground.
-Ganti `TOKEN_KAMU` dengan nilai `API_TOKEN` dari `.env` dan pertahankan kata `Bearer`.
+## Login
+
+Buka http://localhost:8000/ dalam mode development. Kosongkan HTTP HEADERS
+dengan `{}`. Jalankan satu operasi per tab. Sebelum login, Playground mungkin
+menampilkan "Server cannot be reached" karena introspeksi memerlukan autentikasi.
+
+```graphql
+mutation Login($input: LoginInput!) {
+  login(input: $input) {
+    access_token
+    refresh_token
+    expires_in
+  }
+}
+```
+
+Di QUERY VARIABLES masukkan email dan password yang dipakai saat membuat akun.
 
 ```json
-{"Authorization": "Bearer TOKEN_KAMU"}
+{
+  "input": {
+    "email": "kamu@example.com",
+    "password": "GANTI_DENGAN_PASSWORD_SENDIRI"
+  }
+}
 ```
 
-Tempel `{ view_testing { id name testing_type_name } }` di panel kiri dan klik ▶.
-Playground memuat aset dari jsDelivr. Jika Playground menyimpan token lama,
-ganti nilai di **HTTP HEADERS** lalu muat ulang halaman.
+Playground dapat menyimpan riwayat dan header di browser. Gunakan akun lokal
+dan jangan membagikan tangkapan layar berisi password atau token.
 
-## Mode aplikasi
+## Membaca data
 
-| APP_ENV | Playground | Introspeksi, Docs dan Schema | Data contoh |
-| --- | --- | --- | --- |
-| development | Aktif | Perlu token valid | Dibuat jika belum ada |
-| production | Nonaktif | Ditolak | Seeder tidak dijalankan |
-
-Jika APP_ENV kosong atau tidak diatur, aplikasi memakai production. Nilai
-lain yang tidak dikenali menghentikan startup. LOCAL_EDITOR sudah tidak dipakai.
-Gunakan token berbeda dan database terpisah untuk production. Mengubah mode
-tidak menghapus data contoh yang sudah ada.
-Setelah mengganti token atau mode di .env, jalankan ulang Compose dengan
-`docker compose up -d app` atau mulai ulang proses Go lokal.
-
-## Memanggil API
-
-Kirim POST ke `/` dengan header `Authorization: Bearer <API_TOKEN>` dan
-`Content-Type: application/json`. Contoh isi request:
+Di HTTP HEADERS masukkan access_token hasil login.
 
 ```json
-{"query":"{ view_testing { id name testing_type_id testing_type_name } }"}
+{ "Authorization": "Bearer ACCESS_TOKEN" }
 ```
 
-Token salah atau kosong menghasilkan HTTP 401. Batas per proses adalah 120
-request terautentikasi per menit, 16 KiB per body, waktu eksekusi query
-5 detik, dan maksimal 100 baris pertama berdasarkan ID. Untuk menambah
-operasi, sesuaikan schema dan daftar izin di app/context/middleware.go.
-Satu request hanya boleh berisi satu operasi. Fragment hanya diizinkan
-untuk introspeksi di development.
+```graphql
+{
+  view_testing {
+    id
+    name
+    testing_type_id
+    testing_type_name
+  }
+}
+```
 
-Konfigurasi ini untuk satu pengguna lokal. Siapa pun dengan token memiliki
-akses baca yang sama. Untuk layanan publik, gunakan HTTPS, identitas per
-pengguna, otorisasi di resolver, dan akun database dengan hak terbatas.
+Secara default, semua akun aktif dapat membaca `view_testing` hingga 100 baris.
+Docs dan Schema tersedia di development setelah autentikasi.
+
+## Refresh token
+
+Refresh tidak memerlukan header Authorization. Gunakan refresh_token terbaru di QUERY VARIABLES.
+
+```graphql
+mutation Refresh($token: String!) {
+  refreshToken(refresh_token: $token) {
+    access_token
+    refresh_token
+    expires_in
+  }
+}
+```
+
+```json
+{ "token": "REFRESH_TOKEN_TERBARU" }
+```
+
+Simpan kedua token baru dan perbarui HTTP HEADERS. Access token berlaku maksimal
+15 menit. Sesi berakhir 7 hari sejak login. Setiap refresh token hanya bisa dipakai
+sekali. Pemakaian ulang mencabut seluruh sesi, jadi hindari refresh paralel.
+Access token sebelumnya tetap berlaku sampai kedaluwarsa atau sesi dicabut.
+
+## Logout
+
+Gunakan access token yang masih aktif di HTTP HEADERS.
+
+```graphql
+mutation {
+  logout {
+    success
+  }
+}
+```
+
+Logout mencabut semua token sesi tersebut. Sesi lain tetap aktif. Jika access token
+kedaluwarsa, lakukan refresh dahulu. Hapus token dan variabel sensitif dari Playground.
+
+## Mengatur akses query dan mutation
+
+Daftarkan field di `app/graphql/schema/root-query.go` atau
+`app/graphql/schema/root-mutation.go`. Aturan mengikuti jenis operasi dan nama
+field asli, termasuk ketika klien memakai alias. Contoh pilihan untuk satu field
+(gunakan salah satu):
+
+```go
+"view_testing": middleware.Auth(testingSchema.ViewTestingSchema()),
+"view_testing": middleware.Role("admin", testingSchema.ViewTestingSchema()),
+"view_testing": middleware.Public(testingSchema.ViewTestingSchema()),
+```
+
+- `Public` melewati pemeriksaan access token. Login tetap memeriksa password dan refreshToken memeriksa refresh token.
+- `Auth` meminta sesi aktif. Ini juga berlaku jika field didaftarkan tanpa pembungkus.
+- `Role` meminta sesi aktif dan nama role yang sama persis. Token tidak valid menghasilkan HTTP 401, role yang tidak sesuai menghasilkan HTTP 403.
+
+Setiap akun memiliki satu role. Akun baru dan akun yang sudah ada saat migrasi
+mendapat `user`. Ubah melalui terminal dengan email akun yang sudah terdaftar.
+
+```powershell
+docker compose exec app ./golang-migration set-role kamu@example.com admin
+```
+
+Untuk mengembalikan role, ganti `admin` dengan `user`. Perubahan berlaku pada
+request berikutnya. Jika mengubah kode root schema, bangun ulang aplikasi
+dengan `docker compose up -d --build --no-deps app`. Hak akses field tidak
+memeriksa kepemilikan baris. Gunakan `auth.CurrentUser(p.Context)` di resolver
+untuk mendapatkan UserID dan Role saat perlu membatasi data per pengguna.
+
+## Menambah mutation
+
+Ikuti pola `LoginSchema()` di `app/graphql/schema/auth/auth.go`. Buat fungsi
+schema per operasi di folder fitur terkait, lalu hubungkan ke resolver dan
+tipe hasilnya. Misalnya, setelah membuat `CreateTestingSchema()`, impor
+`testingSchema` seperti di `root-query.go` dan tambahkan baris berikut ke
+`mutationFields` di `app/graphql/schema/root-mutation.go`.
+
+```go
+"createTesting": middleware.Role("admin", testingSchema.CreateTestingSchema()),
+```
+
+Middleware membaca daftar ini otomatis. Pada konfigurasi awal hanya `login`
+dan `refreshToken` yang ditandai publik.
+
+## Konfigurasi
+
+- `APP_ENV=development` mengaktifkan Playground, introspeksi terautentikasi, dan seeder contoh.
+- `APP_ENV=production` menonaktifkan ketiganya. Ini juga mode default jika APP_ENV kosong.
+- Batas per IP yang terlihat server per proses adalah 120 request dan 5 percobaan login per menit, termasuk yang berhasil. Klien di balik proxy dapat berbagi kuota.
+- Body JSON dibatasi 16 KiB. Kirim POST ke `/`. Satu request hanya boleh berisi satu operasi dengan satu field utama.
+- PostgreSQL menyimpan akun, sesi dan hash refresh token di schema `auth`. Baris sesi kedaluwarsa tidak dihapus otomatis.
+- Gunakan HTTPS, database dan kunci terpisah untuk produksi. Mengganti JWT_SECRET membatalkan tanda tangan access token lama. Refresh token tetap berlaku sampai sesi dicabut atau kedaluwarsa.

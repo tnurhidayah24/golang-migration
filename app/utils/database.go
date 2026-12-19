@@ -28,7 +28,7 @@ func GetConection() (*gorm.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := CreateSchemas(db, "testing", "reference"); err != nil {
+	if err := CreateSchemas(db, "testing", "reference", "auth"); err != nil {
 		return nil, err
 	}
 	if err := tableMigration.UpTable(db); err != nil {

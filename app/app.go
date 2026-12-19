@@ -8,8 +8,10 @@ import (
 
 	"github.com/tnurhidayah24/golang-migration/app/context"
 	viewsMigration "github.com/tnurhidayah24/golang-migration/app/database/migration/view"
+	authRepo "github.com/tnurhidayah24/golang-migration/app/database/repo/auth"
 	testingRepo "github.com/tnurhidayah24/golang-migration/app/database/repo/testing"
 	"github.com/tnurhidayah24/golang-migration/app/database/seeder"
+	auth "github.com/tnurhidayah24/golang-migration/app/graphql/resolver/auth"
 	testingResolver "github.com/tnurhidayah24/golang-migration/app/graphql/resolver/testing"
 	"github.com/tnurhidayah24/golang-migration/app/graphql/schema"
 	"github.com/tnurhidayah24/golang-migration/app/utils"
@@ -26,13 +28,13 @@ func (a *App) Initialize() {
 		log.Fatal("APP_ENV must be development or production")
 	}
 	development := env == "development"
-	guard, err := context.NewGuard(os.Getenv("API_TOKEN"))
-	if err != nil {
-		log.Fatal(err)
-	}
 	db, err := utils.ConnectDB()
 	if err != nil {
 		log.Fatalf("database initialization failed: %v", err)
+	}
+	authResolver, err := auth.New(authRepo.New(db), os.Getenv("JWT_SECRET"))
+	if err != nil {
+		log.Fatal(err)
 	}
 	viewsMigration.ViewsMigration(db)
 	if development {
@@ -41,8 +43,8 @@ func (a *App) Initialize() {
 		}
 	}
 	resolver := testingResolver.NewTestingResolver(db, testingRepo.NewTestingRepository(db))
-	gqlSchema := schema.InitGraphQLSchema()
-	api := guard.Protect(context.GraphQL(gqlSchema, resolver, development))
+	gqlSchema, policies := schema.InitGraphQLSchema()
+	api := context.GraphQL(gqlSchema, policies, resolver, authResolver, development)
 
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()

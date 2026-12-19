@@ -1,23 +1,25 @@
 package schema
 
 import (
-	"fmt"
+	"log"
 
 	"github.com/graphql-go/graphql"
+	"github.com/tnurhidayah24/golang-migration/app/context"
 )
 
 // initial graphql schema
-func InitGraphQLSchema() graphql.Schema {
-	rootQuery := initRootQuery()
-	// rootMutation := initRootMutation()
+func InitGraphQLSchema() (graphql.Schema, context.Policies) {
+	middleware := context.NewAccess()
+	rootQuery := initRootQuery(middleware)
+	rootMutation := initRootMutation(middleware)
 
 	schemaConfig := graphql.SchemaConfig{
-		Query: graphql.NewObject(rootQuery),
-		// Mutation: graphql.NewObject(rootMutation),
+		Query:    graphql.NewObject(rootQuery),
+		Mutation: graphql.NewObject(rootMutation),
 	}
 	schema, err := graphql.NewSchema(schemaConfig)
 	if err != nil {
-		fmt.Printf("failed to create new schema, error: %v", err)
+		log.Fatalf("failed to create new schema: %v", err)
 	}
-	return schema
+	return schema, middleware.Policies(rootQuery, rootMutation)
 }
