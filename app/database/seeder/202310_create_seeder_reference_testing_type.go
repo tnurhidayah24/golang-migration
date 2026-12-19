@@ -6,12 +6,8 @@ import (
 	"gorm.io/gorm"
 )
 
-func SeedTestingType(db *gorm.DB) {
-	testingType := []referencesModel.TestingType{
-		{Name: "Testing Hello"},
-	}
-
-	for _, testingType := range testingType {
-		db.Create(&testingType)
-	}
+func SeedTestingType(db *gorm.DB) (int, error) {
+	testingType := referencesModel.TestingType{Name: "Testing Hello"}
+	err := db.Where("name = ?", testingType.Name).FirstOrCreate(&testingType).Error
+	return testingType.ID, err
 }

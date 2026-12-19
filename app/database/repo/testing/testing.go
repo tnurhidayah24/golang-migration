@@ -1,6 +1,7 @@
 package testingRepo
 
 import (
+	"context"
 	testingModel "github.com/tnurhidayah24/golang-migration/app/database/models/testing"
 
 	"gorm.io/gorm"
@@ -11,7 +12,7 @@ type testingRepository struct {
 }
 
 type TestingRepository interface {
-	GetTestingRepo() ([]*testingModel.TestingView, error)
+	GetTestingRepo(context.Context) ([]*testingModel.TestingView, error)
 }
 
 func NewTestingRepository(db *gorm.DB) TestingRepository {
@@ -20,12 +21,8 @@ func NewTestingRepository(db *gorm.DB) TestingRepository {
 	}
 }
 
-func (testingRepo *testingRepository) GetTestingRepo() ([]*testingModel.TestingView, error) {
+func (testingRepo *testingRepository) GetTestingRepo(ctx context.Context) ([]*testingModel.TestingView, error) {
 	result := []*testingModel.TestingView{}
-	schemaName := "testing"
-	tableName := "v_testing"
-	if err := testingRepo.db.Table(schemaName + "." + tableName).Find(&result).Error; err != nil {
-		testingRepo.db.Table(schemaName + "." + tableName).Find(&result)
-	}
-	return result, nil
+	err := testingRepo.db.WithContext(ctx).Table("testing.v_testing").Order("id").Limit(100).Find(&result).Error
+	return result, err
 }

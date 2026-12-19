@@ -6,12 +6,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func SeedTeting(db *gorm.DB) {
-	testing := []testingModel.Testing{
-		{Name: "Testing 1", Testing_Type_ID: 1},
-	}
-
-	for _, testing := range testing {
-		db.Create(&testing)
-	}
+func SeedTesting(db *gorm.DB, typeID int) error {
+	testing := testingModel.Testing{Name: "Testing 1", Testing_Type_ID: typeID}
+	return db.Where("name = ? AND testing_type_id = ?", testing.Name, typeID).FirstOrCreate(&testing).Error
 }

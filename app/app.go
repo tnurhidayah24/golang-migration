@@ -1,10 +1,10 @@
 package app
 
 import (
-	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/tnurhidayah24/golang-migration/app/context"
 	viewsMigration "github.com/tnurhidayah24/golang-migration/app/database/migration/view"
@@ -18,51 +18,61 @@ import (
 	"github.com/graphql-go/handler"
 )
 
-// App Struct
-type App struct{}
+type App struct{ server *http.Server }
 
-// Initialize function
 func (a *App) Initialize() {
-	fmt.Println("testing database...")
-
+	env := os.Getenv("APP_ENV")
+	if env != "" && env != "production" && env != "development" {
+		log.Fatal("APP_ENV must be development or production")
+	}
+	development := env == "development"
+	guard, err := context.NewGuard(os.Getenv("API_TOKEN"))
+	if err != nil {
+		log.Fatal(err)
+	}
 	db, err := utils.ConnectDB()
 	if err != nil {
 		log.Fatalf("database initialization failed: %v", err)
 	}
-
-	if db != nil {
-		fmt.Println("database connected")
-		viewsMigration.ViewsMigration(db)
-		seeder.Seed(db)
-
-		// testing
-		testingRepository := testingRepo.NewTestingRepository(db)
-		testingResolver := testingResolver.NewTestingResolver(db, testingRepository)
-
-		graphqlSchema := schema.InitGraphQLSchema()
-		gqlHandler := context.ApplyContextMiddleware(
-			handler.New(&handler.Config{
-				Schema:     &graphqlSchema,
-				Pretty:     true,
-				Playground: true,
-			}),
-
-			testingResolver,
-		)
-
-		appHandler := context.ApplyAuthenticationMiddleware(gqlHandler)
-		server := gin.Default()
-
-		server.GET("/", appHandler)
-		server.POST("/", appHandler)
-		server.OPTIONS("/", appHandler)
-		log.Fatal(server.Run(":" + os.Getenv("ACTIVE_PORT")))
+	viewsMigration.ViewsMigration(db)
+	if development {
+		if err := seeder.Seed(db); err != nil {
+			log.Fatalf("development seed failed: %v", err)
+		}
 	}
+	resolver := testingResolver.NewTestingResolver(db, testingRepo.NewTestingRepository(db))
+	gqlSchema := schema.InitGraphQLSchema()
+	api := guard.Protect(context.GraphQL(gqlSchema, resolver, development))
+
+	gin.SetMode(gin.ReleaseMode)
+	router := gin.New()
+	router.SetTrustedProxies(nil)
+	router.Use(gin.Recovery())
+	router.POST("/", gin.WrapH(api))
+	if development {
+		playground := handler.New(&handler.Config{Schema: &gqlSchema, Playground: true})
+		router.GET("/", func(c *gin.Context) {
+			// The library executes URL queries before rendering Playground.
+			if c.Request.URL.RawQuery != "" {
+				c.AbortWithStatus(http.StatusBadRequest)
+				return
+			}
+			c.Request.Header.Set("Accept", "text/html")
+			c.Header("Cache-Control", "no-store")
+			c.Header("Content-Security-Policy", "upgrade-insecure-requests; default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net/npm/graphql-playground-react/build/static/js/middleware.js; style-src 'unsafe-inline' https://cdn.jsdelivr.net https://fonts.googleapis.com; font-src data: https://fonts.gstatic.com https://cdn.jsdelivr.net; img-src data: https://cdn.jsdelivr.net; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+			c.Header("Referrer-Policy", "no-referrer")
+			playground.ServeHTTP(c.Writer, c.Request)
+		})
+	}
+	host := "127.0.0.1"
+	if os.Getenv("BIND_HOST") != "" {
+		host = os.Getenv("BIND_HOST")
+	}
+	a.server = &http.Server{Addr: host + ":" + os.Getenv("ACTIVE_PORT"), Handler: router,
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 }
 
-// Run Function
 func (a *App) Run() {
-	port := ":" + os.Getenv("ACTIVE_PORT")
-	fmt.Println("GQL SERVICE RUN AT", port)
-	fmt.Println(http.ListenAndServe(port, nil))
+	log.Println("GraphQL listening on", a.server.Addr)
+	log.Fatal(a.server.ListenAndServe())
 }

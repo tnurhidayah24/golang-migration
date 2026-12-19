@@ -29,7 +29,7 @@ func NewTestingResolver(
 
 func (testingResolver *testingResolver) GetTestingResolver(params graphql.ResolveParams) ([]*testingModel.TestingView, error) {
 
-	rawData, err := testingResolver.testingRepository.GetTestingRepo()
+	rawData, err := testingResolver.testingRepository.GetTestingRepo(params.Context)
 
 	return rawData, err
 }
