@@ -5,13 +5,26 @@ import (
 	"errors"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	model "github.com/tnurhidayah24/golang-migration/app/database/models/auth"
+	"github.com/tnurhidayah24/golang-migration/app/exception"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 	"gorm.io/gorm/logger"
 )
 
 var ErrDenied = errors.New("invalid credentials or session")
+
+func storageError(err error) error {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return exception.ErrNotFound
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+		return exception.ErrConflict
+	}
+	return err
+}
 
 type Repository struct{ db *gorm.DB }
 
@@ -21,12 +34,12 @@ func New(db *gorm.DB) *Repository {
 }
 
 func (r *Repository) CreateUser(ctx context.Context, u *model.User) error {
-	return r.db.WithContext(ctx).Create(u).Error
+	return storageError(r.db.WithContext(ctx).Create(u).Error)
 }
 func (r *Repository) User(ctx context.Context, email string) (model.User, error) {
 	var u model.User
 	err := r.db.WithContext(ctx).Where("email = ?", email).Take(&u).Error
-	return u, err
+	return u, storageError(err)
 }
 func (r *Repository) Start(ctx context.Context, s model.Session, hash string) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -43,7 +56,7 @@ func (r *Repository) ActiveRole(ctx context.Context, id string, userID uint64) (
 		Joins("JOIN auth.sessions AS s ON s.user_id = u.id").
 		Where("s.id = ? AND u.id = ? AND s.revoked_at IS NULL AND s.expires_at > ?", id, userID, time.Now()).
 		Take(&user).Error
-	return user.Role, err
+	return user.Role, storageError(err)
 }
 
 func (r *Repository) SetRole(ctx context.Context, email, role string) error {
@@ -52,7 +65,7 @@ func (r *Repository) SetRole(ctx context.Context, email, role string) error {
 		return result.Error
 	}
 	if result.RowsAffected == 0 {
-		return errors.New("user not found")
+		return exception.ErrNotFound
 	}
 	return nil
 }
@@ -89,5 +102,5 @@ func (r *Repository) Rotate(ctx context.Context, oldHash, newHash string) (model
 	if replay && err == nil {
 		err = ErrDenied
 	}
-	return session, err
+	return session, storageError(err)
 }

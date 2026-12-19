@@ -19,6 +19,12 @@ services:
     build: .
     environment:
       DB_HOST: db
+      DB_SSLMODE: ${DB_SSLMODE:-disable}
+      ACCESS_TOKEN_TTL: ${ACCESS_TOKEN_TTL:-15m}
+      SESSION_TTL: ${SESSION_TTL:-168h}
+      QUERY_TIMEOUT: ${QUERY_TIMEOUT:-5s}
+      API_RATE_LIMIT: ${API_RATE_LIMIT:-120}
+      LOGIN_RATE_LIMIT: ${LOGIN_RATE_LIMIT:-5}
       DB_PORT: 5432
       DB_USER: ${DB_USER:-postgres}
       DB_PASSWORD: ${DB_PASSWORD:-postgres}
@@ -28,7 +34,7 @@ services:
       APP_ENV: ${APP_ENV:-production}
       BIND_HOST: 0.0.0.0
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${ACTIVE_PORT:-8000}:8000"
     depends_on:
       db:
         condition: service_healthy

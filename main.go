@@ -5,32 +5,27 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"strings"
 
-	"github.com/joho/godotenv"
 	"github.com/tnurhidayah24/golang-migration/app"
+	"github.com/tnurhidayah24/golang-migration/app/config"
 	repo "github.com/tnurhidayah24/golang-migration/app/database/repo/auth"
-	auth "github.com/tnurhidayah24/golang-migration/app/graphql/resolver/auth"
+	auth "github.com/tnurhidayah24/golang-migration/app/service/auth"
 	"github.com/tnurhidayah24/golang-migration/app/utils"
 	"golang.org/x/term"
 )
 
 func main() {
-	if err := godotenv.Load(".env"); err != nil && !os.IsNotExist(err) {
-		log.Fatal(err)
-	}
 	if len(os.Args) > 1 {
+		cfg, err := config.LoadDatabase()
+		if err != nil {
+			log.Fatal(err)
+		}
 		if len(os.Args) == 4 && os.Args[1] == "set-role" {
-			email := strings.ToLower(strings.TrimSpace(os.Args[2]))
-			role := strings.TrimSpace(os.Args[3])
-			if email == "" || role == "" {
-				log.Fatal("usage: set-role EMAIL ROLE")
-			}
-			db, err := utils.ConnectDB()
+			db, err := utils.ConnectDB(cfg)
 			if err != nil {
 				log.Fatal(err)
 			}
-			if err := repo.New(db).SetRole(context.Background(), email, role); err != nil {
+			if err := auth.SetRole(context.Background(), repo.New(db), os.Args[2], os.Args[3]); err != nil {
 				log.Fatal(err)
 			}
 			fmt.Println("Role updated")
@@ -45,7 +40,7 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		db, err := utils.ConnectDB()
+		db, err := utils.ConnectDB(cfg)
 		if err != nil {
 			log.Fatal(err)
 		}
@@ -55,7 +50,15 @@ func main() {
 		fmt.Println("User created")
 		return
 	}
-	a := &app.App{}
-	a.Initialize()
-	a.Run()
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatal(err)
+	}
+	a, err := app.New(cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := a.Run(); err != nil {
+		log.Fatal(err)
+	}
 }

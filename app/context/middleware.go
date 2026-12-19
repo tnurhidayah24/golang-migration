@@ -15,8 +15,11 @@ import (
 	"github.com/graphql-go/graphql"
 	"github.com/graphql-go/graphql/language/ast"
 	"github.com/graphql-go/graphql/language/parser"
+	"github.com/tnurhidayah24/golang-migration/app/config"
+	"github.com/tnurhidayah24/golang-migration/app/exception"
 	auth "github.com/tnurhidayah24/golang-migration/app/graphql/resolver/auth"
 	testingResolver "github.com/tnurhidayah24/golang-migration/app/graphql/resolver/testing"
+	authService "github.com/tnurhidayah24/golang-migration/app/service/auth"
 )
 
 type resolverKey int
@@ -45,18 +48,6 @@ func (l *limits) allow(key string, max int) bool {
 	}
 	l.counts[key]++
 	return true
-}
-
-func fail(w http.ResponseWriter, status int, message string) {
-	w.Header().Set("Content-Type", "application/json")
-	if status == 401 {
-		w.Header().Set("WWW-Authenticate", "Bearer")
-	}
-	if status == 429 {
-		w.Header().Set("Retry-After", "60")
-	}
-	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(map[string]any{"errors": []map[string]string{{"message": message}}})
 }
 
 // Playground uses fragments for schema discovery. Keep them out of data queries.
@@ -114,24 +105,24 @@ func validSelection(set *ast.SelectionSet, depth int) bool {
 	return true
 }
 
-func GraphQL(schema graphql.Schema, policies Policies, resolver testingResolver.TestingResolver, authResolver *auth.Resolver, development bool) http.Handler {
+func GraphQL(schema graphql.Schema, policies Policies, resolver testingResolver.TestingResolver, authResolver *auth.Resolver, sessions *authService.Service, cfg config.API) http.Handler {
 	var limit limits
 	slots := make(chan struct{}, 4)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-		if !limit.allow("api:"+ip, 120) {
-			fail(w, 429, "Too many requests")
+		if !limit.allow("api:"+ip, cfg.RequestLimit) {
+			exception.Write(w, exception.ErrRate)
 			return
 		}
 		if r.URL.RawQuery != "" {
-			fail(w, 400, "URL parameters disabled")
+			exception.Write(w, exception.ErrValidation)
 			return
 		}
 		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if err != nil || media != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
-			fail(w, 415, "Expected application/json")
+			exception.Write(w, exception.ErrMedia)
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
@@ -139,9 +130,9 @@ func GraphQL(schema graphql.Schema, policies Policies, resolver testingResolver.
 		if err != nil {
 			var oversized *http.MaxBytesError
 			if errors.As(err, &oversized) {
-				fail(w, 413, "Request too large")
+				exception.Write(w, exception.ErrSize)
 			} else {
-				fail(w, 400, "Invalid body")
+				exception.Write(w, exception.ErrJSON)
 			}
 			return
 		}
@@ -151,51 +142,55 @@ func GraphQL(schema graphql.Schema, policies Policies, resolver testingResolver.
 			Variables     map[string]any
 		}
 		if json.Unmarshal(body, &req) != nil {
-			fail(w, 400, "Invalid JSON")
+			exception.Write(w, exception.ErrJSON)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), cfg.QueryTimeout)
 		defer cancel()
-		key, policy, allowed := operation(req.Query, development, policies)
+		key, policy, allowed := operation(req.Query, cfg.Development, policies)
 		if !allowed {
-			fail(w, 400, "Invalid or disallowed operation")
+			exception.Write(w, exception.ErrValidation)
 			return
 		}
 		if key.kind == "mutation" && key.name == "login" {
-			if !limit.allow("login:"+ip, 5) {
-				fail(w, 429, "Too many login attempts")
+			if !limit.allow("login:"+ip, cfg.LoginLimit) {
+				exception.Write(w, exception.ErrRate)
 				return
 			}
 			select {
 			case slots <- struct{}{}:
 				defer func() { <-slots }()
 			default:
-				fail(w, 429, "Login busy")
+				exception.Write(w, exception.ErrRate)
 				return
 			}
 		}
 		if !policy.public {
 			scheme, raw, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 			if len(r.Header.Values("Authorization")) != 1 || !ok || !strings.EqualFold(scheme, "Bearer") {
-				fail(w, 401, "Access token required")
+				exception.Write(w, exception.ErrUnauthorized)
 				return
 			}
-			ctx, err = authResolver.Authenticate(ctx, raw)
+			ctx, err = sessions.Authenticate(ctx, raw)
 			if err != nil {
-				fail(w, 401, "Invalid or expired access token")
+				exception.Write(w, err)
 				return
 			}
-			user, ok := auth.CurrentUser(ctx)
+			user, ok := authService.CurrentUser(ctx)
 			if !ok || (policy.role != "" && user.Role != policy.role) {
-				fail(w, 403, "Forbidden")
+				exception.Write(w, exception.ErrForbidden)
 				return
 			}
 		}
 		ctx = context.WithValue(ctx, TestingResolverKey, resolver)
 		ctx = context.WithValue(ctx, AuthResolverKey, authResolver)
 		result := graphql.Do(graphql.Params{Schema: schema, RequestString: req.Query, OperationName: req.OperationName, VariableValues: req.Variables, Context: ctx})
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			exception.Write(w, ctx.Err())
+			return
+		}
 		if len(result.Errors) > 0 {
-			fail(w, 400, "Operation failed. Check the input or credentials.")
+			exception.Write(w, exception.FromGraphQL(result.Errors[0]))
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")

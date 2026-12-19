@@ -21,14 +21,9 @@ func NewTestingView(db *gorm.DB) error {
 			LEFT JOIN reference.testing_types ON testings.testing_type_id = testing_types.id
 		`)
 
-	//droping view if exist
-	db.Migrator().DropView(tableName)
-
-	// creating view
-	db.Migrator().CreateView(tableName, gorm.ViewOption{
+	return db.Migrator().CreateView(tableName, gorm.ViewOption{
 		Query:   query,
 		Replace: true,
 	})
 
-	return nil
 }

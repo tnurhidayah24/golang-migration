@@ -1,19 +1,23 @@
 package app
 
 import (
+	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"time"
 
+	"github.com/tnurhidayah24/golang-migration/app/config"
 	"github.com/tnurhidayah24/golang-migration/app/context"
 	viewsMigration "github.com/tnurhidayah24/golang-migration/app/database/migration/view"
 	authRepo "github.com/tnurhidayah24/golang-migration/app/database/repo/auth"
 	testingRepo "github.com/tnurhidayah24/golang-migration/app/database/repo/testing"
 	"github.com/tnurhidayah24/golang-migration/app/database/seeder"
+	"github.com/tnurhidayah24/golang-migration/app/exception"
 	auth "github.com/tnurhidayah24/golang-migration/app/graphql/resolver/auth"
 	testingResolver "github.com/tnurhidayah24/golang-migration/app/graphql/resolver/testing"
 	"github.com/tnurhidayah24/golang-migration/app/graphql/schema"
+	authService "github.com/tnurhidayah24/golang-migration/app/service/auth"
+	testingService "github.com/tnurhidayah24/golang-migration/app/service/testing"
 	"github.com/tnurhidayah24/golang-migration/app/utils"
 
 	"github.com/gin-gonic/gin"
@@ -22,41 +26,37 @@ import (
 
 type App struct{ server *http.Server }
 
-func (a *App) Initialize() {
-	env := os.Getenv("APP_ENV")
-	if env != "" && env != "production" && env != "development" {
-		log.Fatal("APP_ENV must be development or production")
-	}
-	development := env == "development"
-	db, err := utils.ConnectDB()
+func New(cfg config.Config) (*App, error) {
+	db, err := utils.ConnectDB(cfg.Database)
 	if err != nil {
-		log.Fatalf("database initialization failed: %v", err)
+		return nil, fmt.Errorf("database initialization: %w", err)
 	}
-	authResolver, err := auth.New(authRepo.New(db), os.Getenv("JWT_SECRET"))
-	if err != nil {
-		log.Fatal(err)
+	if err := viewsMigration.ViewsMigration(db); err != nil {
+		return nil, fmt.Errorf("view migration: %w", err)
 	}
-	viewsMigration.ViewsMigration(db)
-	if development {
+	if cfg.API.Development {
 		if err := seeder.Seed(db); err != nil {
-			log.Fatalf("development seed failed: %v", err)
+			return nil, fmt.Errorf("development seed: %w", err)
 		}
 	}
-	resolver := testingResolver.NewTestingResolver(db, testingRepo.NewTestingRepository(db))
-	gqlSchema, policies := schema.InitGraphQLSchema()
-	api := context.GraphQL(gqlSchema, policies, resolver, authResolver, development)
-
+	sessions := authService.New(authRepo.New(db), cfg.Auth)
+	resolver := testingResolver.NewTestingResolver(testingService.New(testingRepo.NewTestingRepository(db)))
+	gqlSchema, policies, err := schema.InitGraphQLSchema()
+	if err != nil {
+		return nil, fmt.Errorf("GraphQL schema: %w", err)
+	}
+	api := context.GraphQL(gqlSchema, policies, resolver, auth.New(sessions), sessions, cfg.API)
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	router.SetTrustedProxies(nil)
-	router.Use(gin.Recovery())
+	router.Use(gin.CustomRecovery(func(c *gin.Context, _ any) { c.Abort(); exception.Write(c.Writer, exception.ErrInternal) }))
 	router.POST("/", gin.WrapH(api))
-	if development {
+	if cfg.API.Development {
 		playground := handler.New(&handler.Config{Schema: &gqlSchema, Playground: true})
 		router.GET("/", func(c *gin.Context) {
 			// The library executes URL queries before rendering Playground.
 			if c.Request.URL.RawQuery != "" {
-				c.AbortWithStatus(http.StatusBadRequest)
+				exception.Write(c.Writer, exception.ErrValidation)
 				return
 			}
 			c.Request.Header.Set("Accept", "text/html")
@@ -66,15 +66,11 @@ func (a *App) Initialize() {
 			playground.ServeHTTP(c.Writer, c.Request)
 		})
 	}
-	host := "127.0.0.1"
-	if os.Getenv("BIND_HOST") != "" {
-		host = os.Getenv("BIND_HOST")
-	}
-	a.server = &http.Server{Addr: host + ":" + os.Getenv("ACTIVE_PORT"), Handler: router,
-		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 20 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
+	server := &http.Server{Addr: cfg.API.Address, Handler: router,
+		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: cfg.API.QueryTimeout + 15*time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
+	return &App{server: server}, nil
 }
-
-func (a *App) Run() {
+func (a *App) Run() error {
 	log.Println("GraphQL listening on", a.server.Addr)
-	log.Fatal(a.server.ListenAndServe())
+	return a.server.ListenAndServe()
 }

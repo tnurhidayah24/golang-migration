@@ -12,7 +12,7 @@ type testingRepository struct {
 }
 
 type TestingRepository interface {
-	GetTestingRepo(context.Context) ([]*testingModel.TestingView, error)
+	GetTestingRepo(context.Context, int) ([]*testingModel.TestingView, error)
 }
 
 func NewTestingRepository(db *gorm.DB) TestingRepository {
@@ -21,8 +21,8 @@ func NewTestingRepository(db *gorm.DB) TestingRepository {
 	}
 }
 
-func (testingRepo *testingRepository) GetTestingRepo(ctx context.Context) ([]*testingModel.TestingView, error) {
+func (testingRepo *testingRepository) GetTestingRepo(ctx context.Context, limit int) ([]*testingModel.TestingView, error) {
 	result := []*testingModel.TestingView{}
-	err := testingRepo.db.WithContext(ctx).Table("testing.v_testing").Order("id").Limit(100).Find(&result).Error
+	err := testingRepo.db.WithContext(ctx).Table("testing.v_testing").Order("id").Limit(limit).Find(&result).Error
 	return result, err
 }
