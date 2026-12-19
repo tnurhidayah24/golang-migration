@@ -8,6 +8,10 @@ func Seed(db *gorm.DB) error {
 		if err != nil {
 			return err
 		}
-		return SeedTesting(tx, typeID)
+		if err := SeedTesting(tx, typeID); err != nil {
+			return err
+		}
+		// generate:seed
+		return nil
 	})
 }

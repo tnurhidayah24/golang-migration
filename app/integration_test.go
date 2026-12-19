@@ -36,8 +36,14 @@ func TestPostgresFlow(t *testing.T) {
 	}
 	pool, _ := db.DB()
 	defer pool.Close()
-	if err := migration.Run(db, "down", io.Discard); err != nil {
+	var versions int
+	if err := db.Raw("SELECT count(*) FROM public.golang_migrations").Scan(&versions).Error; err != nil {
 		t.Fatal(err)
+	}
+	for i := versions; i > 1; i-- {
+		if err := migration.Run(db, "down", io.Discard); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := migration.Run(db, "down", io.Discard); err == nil {
 		t.Fatal("baseline rollback must be blocked")
@@ -98,6 +104,26 @@ func TestPostgresFlow(t *testing.T) {
 	call("{__schema{queryType{name}}}", nil, "", 401)
 	tokens := call(login, vars, "", 200)["login"].(map[string]any)
 	access := tokens["access_token"].(string)
+	if os.Getenv("TEST_GENERATED_MODULE") == "1" {
+		const create = `mutation { createCiSample(input: {name:"Example"}) { id name } }`
+		call(create, nil, access, 403)
+		if err := auth.SetRole(context.Background(), repo.New(db), email, "admin"); err != nil {
+			t.Fatal(err)
+		}
+		item := call(create, nil, access, 200)["createCiSample"].(map[string]any)
+		params := map[string]any{"id": item["id"]}
+		call(`mutation($id:Int!){updateCiSample(id:$id,input:{name:"Changed"}){id}}`, params, access, 200)
+		read := `query($id:Int!){view_ci_sample(id:$id){name}}`
+		if call(read, params, access, 200)["view_ci_sample"].(map[string]any)["name"] != "Changed" {
+			t.Fatal("generated update failed")
+		}
+		page := call(`{ci_sample_page(search:"Changed",limit:1){total_data data{id}}}`, nil, access, 200)
+		if page["ci_sample_page"].(map[string]any)["total_data"] != float64(1) {
+			t.Fatal("generated pagination failed")
+		}
+		call(`mutation($id:Int!){deleteCiSample(id:$id)}`, params, access, 200)
+		call(read, params, access, 404)
+	}
 	if len(call(list, nil, access, 200)["view_testing"].([]any)) != 1 {
 		t.Fatal("legacy list changed")
 	}

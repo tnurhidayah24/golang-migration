@@ -7,11 +7,12 @@ import (
 	"github.com/graphql-go/graphql"
 )
 
-func initRootMutation(middleware *context.Access) graphql.ObjectConfig {
+func initRootMutation(middleware *context.Access, features modules) graphql.ObjectConfig {
 	mutationFields := graphql.Fields{
 		"login":        middleware.Public(authSchema.LoginSchema()),
 		"refreshToken": middleware.Public(authSchema.RefreshTokenSchema()),
 		"logout":       middleware.Auth(authSchema.LogoutSchema()),
+		// generate:mutations
 	}
 	return graphql.ObjectConfig{
 		Name:   "Mutation",

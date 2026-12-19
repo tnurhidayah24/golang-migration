@@ -7,10 +7,11 @@ import (
 	"github.com/graphql-go/graphql"
 )
 
-func initRootQuery(middleware *context.Access) graphql.ObjectConfig {
+func initRootQuery(middleware *context.Access, features modules) graphql.ObjectConfig {
 	queryFields := graphql.Fields{
 		"testing_page": middleware.Auth(testingSchema.TestingPageSchema()),
 		"view_testing": middleware.Auth(testingSchema.ViewTestingSchema()),
+		// generate:queries
 	}
 	return graphql.ObjectConfig{
 		Name:   "Query",

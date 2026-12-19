@@ -1,0 +1,25 @@
+package {{name}}
+
+import "github.com/graphql-go/graphql"
+
+var Input=graphql.NewInputObject(graphql.InputObjectConfig{
+ Name:"{{Title}}Input",
+ Fields:graphql.InputObjectConfigFieldMap{"name":{Type:graphql.NewNonNull(graphql.String)}},
+})
+func ID()graphql.FieldConfigArgument{
+ return graphql.FieldConfigArgument{"id":{Type:graphql.NewNonNull(graphql.Int)}}
+}
+func Write(update bool)graphql.FieldConfigArgument{
+ args:=graphql.FieldConfigArgument{"input":{Type:graphql.NewNonNull(Input)}}
+ if update{args["id"]=ID()["id"]}
+ return args
+}
+func Page()graphql.FieldConfigArgument{
+ return graphql.FieldConfigArgument{
+ "page":{Type:graphql.Int,DefaultValue:1},
+ "limit":{Type:graphql.Int,DefaultValue:10},
+ "search":{Type:graphql.String},
+ "sort_by":{Type:graphql.String,DefaultValue:"id"},
+ "sort_order":{Type:graphql.String,DefaultValue:"ASC"},
+ }
+}

@@ -1,0 +1,7 @@
+package {{name}}
+
+type {{Title}} struct {
+ ID int `gorm:"primaryKey"`
+ Name string
+}
+func ({{Title}}) TableName() string {return "public.mod_{{name}}"}

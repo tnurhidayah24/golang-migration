@@ -21,6 +21,7 @@ services:
       - ./main.go:/src/main.go:ro
     environment:
       RUN_ISOLATED_DB_TEST: "1"
+      TEST_GENERATED_MODULE: ${TEST_GENERATED_MODULE:-0}
     depends_on:
       testdb:
         condition: service_healthy

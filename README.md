@@ -1,5 +1,80 @@
 # Go GraphQL dan PostgreSQL
 
+Gunakan Go 1.26.12 atau lebih baru untuk perintah lokal dan Docker Desktop
+dengan Compose v2. Lihat [generator modul](#generator-modul) dan
+[CI dan template CD](#ci-dan-template-cd).
+
+## Generator modul
+
+Jalankan dari root repo di Windows, di luar container Air yang memasang
+source sebagai read-only. Perintah pertama hanya mencetak rencana.
+
+```powershell
+go run . generate module product --dry-run
+go run . generate module product
+git status --short
+```
+
+Nama modul memakai huruf kecil snake_case, misalnya `order_item`.
+Generator membuat model, repository, service, resolver, schema, input,
+type definition, seed contoh dan migrasi up/down. Ia juga mendaftarkan
+modul di kedua root schema, seeder, dan daftar migrasi. Pertahankan komentar
+`// generate:...` saat mengedit file tersebut. File modul lama tidak ditimpa.
+
+Generator tidak membuka database. **Air yang sedang berjalan dapat langsung
+memuat perubahan dan menerapkan migrasi development**. Jika ingin meninjau
+SQL terlebih dahulu, hentikan app sebelum menjalankan generator. Gunakan
+`docker compose up -d --build app` untuk image biasa setelah perubahan.
+SQL down modul menghapus tabel beserta datanya. Tinjau sebelum rollback.
+
+Contoh untuk modul `product` dengan tabel `public.mod_product`. Jalankan
+tiap operasi di tab Playground terpisah. Ganti ID dengan hasil create.
+
+```graphql
+mutation { createProduct(input: {name: "Kopi"}) { id name } }
+query { view_product(id: 2) { id name } }
+query { product_page(page: 1, limit: 10, search: "Kopi", sort_by: "name", sort_order: "ASC") {
+  data { id name } current_page limit total_data total_page
+} }
+mutation { updateProduct(id: 2, input: {name: "Kopi susu"}) { id name } }
+mutation { deleteProduct(id: 2) }
+```
+
+Query memerlukan login, mutation memerlukan role `admin`. Sesuaikan
+`root-query.go` dan `root-mutation.go` untuk mengganti hak akses. Format
+awal modul memiliki ID dan nama. Sesuaikan template di `app/generator/templates`
+untuk kebutuhan domain lain.
+
+## CI dan template CD
+
+[CI](.github/workflows/ci.yml) berjalan pada pull request, push ke `dev`,
+`main`, `feature/**`, `codex/**`, atau lewat Run workflow. Pemeriksaan meliputi
+format, integritas modul, vet, race detector, govulncheck, pengujian PostgreSQL,
+build Docker dan pengujian CRUD pada modul sementara. CI menggunakan database
+sementara, tanpa rahasia deployment. Nama `ci_sample` dipakai untuk pengujian CI.
+
+[Template CD](.github/templates/cd.yml.disabled) **nonaktif**. Template
+disimpan di luar workflows, berekstensi .disabled dan memiliki kondisi false.
+Tidak ada publikasi image, koneksi server, atau deployment dari CI.
+
+Jika akan mengaktifkannya, siapkan terlebih dahulu:
+
+1. Lindungi branch dev dan main. Buat environment development dan production
+   di GitHub, dengan required reviewers untuk production. Batasi runner
+   deployment hanya untuk workflow tepercaya.
+2. Siapkan host Linux terpisah untuk kedua environment dengan Docker, curl,
+   runner berlabel deploy-development atau deploy-production, jaringan
+   Docker `golang-migration-<environment>-net`, PostgreSQL yang dapat dijangkau,
+   serta `/etc/golang-migration/<environment>.env` dengan kredensial khusus host.
+   Gunakan reverse proxy HTTPS menuju localhost:8000.
+3. Sesuaikan target, backup dan strategi migrasi. Template membangun commit
+   dari push yang lulus CI, memigrasikan database, menjalankan container dan
+   memeriksa /ready. Jika gagal, template mencoba memulihkan image sebelumnya.
+   Database tidak di-rollback otomatis. Image lama dapat menolak versi migrasi
+   baru dan memerlukan pemulihan manual.
+4. Setelah review, salin sebagai `.github/workflows/cd.yml` pada default branch
+   dan hapus hanya baris `false &&`. Pertahankan pemeriksaan branch dan hasil CI.
+
 ## Menjalankan aplikasi
 
 Dari PowerShell di folder proyek, buat konfigurasi hanya untuk instalasi baru.

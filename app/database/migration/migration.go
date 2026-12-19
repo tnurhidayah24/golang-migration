@@ -21,6 +21,7 @@ type step struct {
 var steps = []step{
 	{"baseline", []string{"table/001_baseline.up.sql", "view/001_testing.sql"}, ""},
 	{"testing_type", []string{"table/002_testing_type.up.sql"}, "table/002_testing_type.down.sql"},
+	// generate:steps
 }
 
 func execute(tx *gorm.DB, path string) error {

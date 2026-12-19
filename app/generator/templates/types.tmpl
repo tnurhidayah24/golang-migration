@@ -1,0 +1,15 @@
+package {{name}}
+
+import "github.com/graphql-go/graphql"
+
+var Item=graphql.NewObject(graphql.ObjectConfig{Name:"{{Title}}", Fields:graphql.Fields{
+ "id":{Type:graphql.Int},
+ "name":{Type:graphql.String},
+}})
+var Page=graphql.NewObject(graphql.ObjectConfig{Name:"{{Title}}Page", Fields:graphql.Fields{
+ "data":{Type:graphql.NewList(Item)},
+ "total_data":{Type:graphql.Int},
+ "total_page":{Type:graphql.Int},
+ "current_page":{Type:graphql.Int},
+ "limit":{Type:graphql.Int},
+}})

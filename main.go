@@ -9,6 +9,7 @@ import (
 	"github.com/tnurhidayah24/golang-migration/app/database/migration"
 	repo "github.com/tnurhidayah24/golang-migration/app/database/repo/auth"
 	"github.com/tnurhidayah24/golang-migration/app/database/seeder"
+	"github.com/tnurhidayah24/golang-migration/app/generator"
 	"github.com/tnurhidayah24/golang-migration/app/logger"
 	auth "github.com/tnurhidayah24/golang-migration/app/service/auth"
 	"github.com/tnurhidayah24/golang-migration/app/utils"
@@ -26,6 +27,12 @@ func main() {
 	}
 }
 func run(args []string) error {
+	if len(args) > 0 && args[0] == "generate" {
+		if (len(args) != 3 && len(args) != 4) || args[1] != "module" || (len(args) == 4 && args[3] != "--dry-run") {
+			return errors.New("usage: generate module NAME [--dry-run]")
+		}
+		return generator.Generate(".", args[2], len(args) == 4, os.Stdout)
+	}
 	if len(args) == 0 {
 		cfg, err := config.Load()
 		if err != nil {

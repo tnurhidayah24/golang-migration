@@ -1,0 +1,34 @@
+package {{name}}
+
+import (
+ "github.com/graphql-go/graphql"
+ "{{base}}/app/exception"
+ service "{{base}}/app/service/{{name}}"
+ "{{base}}/app/validation"
+)
+
+type Resolver struct{service *service.Service}
+func New(s *service.Service)*Resolver{return &Resolver{service:s}}
+func(r *Resolver)Get(p graphql.ResolveParams)(any,error){return r.service.Get(p.Context,p.Args["id"].(int))}
+func(r *Resolver)Page(p graphql.ResolveParams)(any,error){
+ var q validation.List
+ q.Page,_=p.Args["page"].(int)
+ q.Limit,_=p.Args["limit"].(int)
+ q.Search,_=p.Args["search"].(string)
+ q.Sort,_=p.Args["sort_by"].(string)
+ q.Order,_=p.Args["sort_order"].(string)
+ rows,total,err:=r.service.List(p.Context,q)
+ if err!=nil{return nil,err}
+ limit:=int64(q.Limit)
+ return map[string]any{"data":rows,"total_data":total,"total_page":(total+limit-1)/limit,"current_page":q.Page,"limit":q.Limit},nil
+}
+func(r *Resolver)Save(p graphql.ResolveParams)(any,error){
+ id,update:=p.Args["id"].(int)
+ if update && id<1{return nil,exception.ErrValidation}
+ input:=p.Args["input"].(map[string]any)
+ return r.service.Save(p.Context,id,input["name"].(string))
+}
+func(r *Resolver)Delete(p graphql.ResolveParams)(any,error){
+ err:=r.service.Delete(p.Context,p.Args["id"].(int))
+ return err==nil,err
+}

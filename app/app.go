@@ -69,7 +69,7 @@ func New(cfg config.Config) (*App, error) {
 	}
 	sessions := authService.New(authRepo.New(db), cfg.Auth)
 	resolver := testingResolver.NewTestingResolver(testingService.New(testingRepo.NewTestingRepository(db)))
-	gqlSchema, policies, err := schema.InitGraphQLSchema()
+	gqlSchema, policies, err := schema.InitGraphQLSchema(db)
 	if err != nil {
 		return nil, fmt.Errorf("GraphQL schema: %w", err)
 	}
