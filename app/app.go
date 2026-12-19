@@ -25,11 +25,13 @@ type App struct{}
 func (a *App) Initialize() {
 	fmt.Println("testing database...")
 
-	db, _ := utils.ConnectDB()
+	db, err := utils.ConnectDB()
+	if err != nil {
+		log.Fatalf("database initialization failed: %v", err)
+	}
 
 	if db != nil {
 		fmt.Println("database connected")
-		utils.CreateSchemas(db, "testing", "reference")
 		viewsMigration.ViewsMigration(db)
 		seeder.Seed(db)
 

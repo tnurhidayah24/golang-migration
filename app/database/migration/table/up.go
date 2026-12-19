@@ -9,10 +9,8 @@ import (
 
 func UpTable(db *gorm.DB) error {
 	// Up tables
-	db.AutoMigrate(
+	return db.AutoMigrate(
 		&testingModel.Testing{},
 		&referencesModel.TestingType{},
 	)
-
-	return nil
 }

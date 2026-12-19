@@ -24,9 +24,15 @@ func GetConection() (*gorm.DB, error) {
 
 	pqlInfo := fmt.Sprintf("host=%v port=%v user=%v password=%v dbname=%v sslmode=disable",
 		host, port, user, password, dbname)
-	db, _ := gorm.Open(postgres.Open(pqlInfo), &gorm.Config{})
-
-	tableMigration.DownTable(db)
-	tableMigration.UpTable(db)
+	db, err := gorm.Open(postgres.Open(pqlInfo), &gorm.Config{})
+	if err != nil {
+		return nil, err
+	}
+	if err := CreateSchemas(db, "testing", "reference"); err != nil {
+		return nil, err
+	}
+	if err := tableMigration.UpTable(db); err != nil {
+		return nil, err
+	}
 	return db, nil
 }
