@@ -23,7 +23,7 @@ import (
 
 type resolverKey int
 
-const AuthResolverKey resolverKey = 2
+const AuthResolverKey resolverKey = 1
 
 type limits struct {
 	mu     sync.Mutex

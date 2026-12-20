@@ -4,6 +4,30 @@ Gunakan Go 1.26.12 atau lebih baru untuk perintah lokal dan Docker Desktop
 dengan Compose v2. Lihat [generator modul](#generator-modul) dan
 [CI dan template CD](#ci-dan-template-cd).
 
+## Mengganti nama modul Go setelah clone
+
+Jika memakai starter ini untuk proyek baru, lakukan langkah berikut dari
+root repo sebelum membuat modul pertama. Jika tetap memakai repo asli,
+lewati bagian ini.
+
+1. Tentukan path repo baru, misalnya `github.com/username/nama-proyek`.
+   Ganti contoh tersebut dengan path milikmu saat menjalankan perintah ini.
+
+   ```sh
+   go mod edit -module=github.com/username/nama-proyek
+   ```
+
+2. Di VS Code, tekan **Ctrl+Shift+H**. Ganti
+   `github.com/tnurhidayah24/golang-migration/` dengan
+   `github.com/username/nama-proyek/` di semua file `**/*.go`, termasuk
+   file tes. Generator membaca path baru dari `go.mod`.
+3. Periksa dependensi dan import setelah penggantian.
+
+   ```sh
+   go mod tidy
+   go test ./...
+   ```
+
 ## Generator modul
 
 Jalankan dari root repo di Windows, di luar container Air yang memasang
@@ -82,8 +106,10 @@ Jika akan mengaktifkannya, siapkan terlebih dahulu:
 
 ## Menjalankan aplikasi
 
-Dari PowerShell di folder proyek, buat konfigurasi hanya untuk instalasi baru.
+Untuk instalasi baru, pilih salah satu cara berikut dari root repo.
 Jika `.env` sudah berisi `JWT_SECRET`, lewati langkah ini.
+
+**Windows (PowerShell)**
 
 ```powershell
 if (Test-Path .env) { throw "File .env sudah ada" }
@@ -93,8 +119,25 @@ $key = [BitConverter]::ToString($bytes).Replace('-', '').ToLowerInvariant()
 (Get-Content .env.example) -replace '^JWT_SECRET=$', ("JWT_SECRET=" + $key) | Set-Content -Encoding ascii .env
 ```
 
-Untuk migrasi dari versi API_TOKEN, buat kunci acak baru dengan cara di atas,
-lalu ganti baris API_TOKEN di .env dengan JWT_SECRET tanpa menimpa pengaturan lain.
+**Linux (Bash dan OpenSSL)**
+
+Blok ini membuat `.env` dengan izin baca dan tulis hanya untuk pemilik.
+Jika file sudah ada, perintah berhenti tanpa menimpanya.
+
+```bash
+(
+  set -C
+  umask 077
+  key=$(openssl rand -hex 32) || exit 1
+  sed "s/^JWT_SECRET=.*/JWT_SECRET=$key/" .env.example > .env || exit 1
+  chmod 600 .env
+)
+```
+
+Untuk migrasi dari versi `API_TOKEN`, buat kunci baru dengan
+`openssl rand -hex 32` atau gunakan nilai `$key` dari langkah PowerShell
+tanpa menjalankan baris yang menulis file. Ganti hanya baris `API_TOKEN`
+dengan `JWT_SECRET=<kunci_baru>` di `.env`.
 Jangan memakai kembali token lama. JWT_SECRET hanya untuk server. Jangan
 menyalinnya ke klien atau membagikan keluaran `docker compose config`.
 

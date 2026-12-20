@@ -1,20 +1,49 @@
 package testingSchema
 
 import (
-	testingResolver "github.com/tnurhidayah24/golang-migration/app/graphql/resolver/testing"
-	testingTypeDef "github.com/tnurhidayah24/golang-migration/app/graphql/type-def/testing"
+	"context"
 
 	"github.com/graphql-go/graphql"
+	repo "github.com/tnurhidayah24/golang-migration/app/database/repo/testing"
+	resolver "github.com/tnurhidayah24/golang-migration/app/graphql/resolver/testing"
+	types "github.com/tnurhidayah24/golang-migration/app/graphql/type-def/testing"
+	service "github.com/tnurhidayah24/golang-migration/app/service/testing"
+	"gorm.io/gorm"
 )
 
-func ViewTestingSchema(r testingResolver.TestingResolver) *graphql.Field {
-	return &graphql.Field{Type: graphql.NewList(testingTypeDef.Testing), Description: "Daftar testing", Args: testingTypeDef.ListArgs(100), Resolve: resolveList(r, false)}
+type Fields struct {
+	r resolver.TestingResolver
 }
-func TestingPageSchema(r testingResolver.TestingResolver) *graphql.Field {
-	return &graphql.Field{Type: testingTypeDef.Page, Description: "Daftar testing dan informasi halaman", Args: testingTypeDef.ListArgs(10), Resolve: resolveList(r, true)}
+
+func New(db *gorm.DB) *Fields {
+	svc := service.New(repo.NewTestingRepository(db))
+	return &Fields{r: resolver.NewTestingResolver(svc)}
 }
-func resolveList(r testingResolver.TestingResolver, paged bool) graphql.FieldResolveFn {
+
+func (f *Fields) WithLoader(ctx context.Context) context.Context {
+	return f.r.WithLoader(ctx)
+}
+
+func (f *Fields) List() *graphql.Field {
+	return &graphql.Field{
+		Type:        graphql.NewList(types.Testing),
+		Description: "Daftar testing",
+		Args:        types.ListArgs(100),
+		Resolve:     f.resolveList(false),
+	}
+}
+
+func (f *Fields) Page() *graphql.Field {
+	return &graphql.Field{
+		Type:        types.Page,
+		Description: "Daftar testing dan informasi halaman",
+		Args:        types.ListArgs(10),
+		Resolve:     f.resolveList(true),
+	}
+}
+
+func (f *Fields) resolveList(paged bool) graphql.FieldResolveFn {
 	return func(p graphql.ResolveParams) (any, error) {
-		return r.Resolve(p, paged)
+		return f.r.Resolve(p, paged)
 	}
 }
