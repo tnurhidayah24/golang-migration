@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-//go:embed table view modules
+//go:embed modules
 var files embed.FS
 
 const layout = "20060102150405"
@@ -20,7 +20,7 @@ const layout = "20060102150405"
 type step struct {
 	version        int64
 	module, name   string
-	up             []string
+	up             string
 	down, checksum string
 }
 
@@ -32,19 +32,14 @@ func ValidModule(name string) bool {
 }
 
 func discover(src fs.FS) ([]step, error) {
-	steps := []step{
-		{version: 1, module: "legacy", name: "baseline", up: []string{"table/001_baseline.up.sql", "view/001_testing.sql"}},
-		{version: 2, module: "legacy", name: "testing_type", up: []string{"table/002_testing_type.up.sql"}, down: "table/002_testing_type.down.sql"},
-	}
 	modules, err := fs.Sub(src, "modules")
 	if err != nil {
 		return nil, err
 	}
-	more, err := scan(modules)
+	steps, err := scan(modules)
 	if err != nil {
 		return nil, err
 	}
-	steps = append(steps, more...)
 	for i := range steps {
 		if err := fingerprint(src, &steps[i]); err != nil {
 			return nil, err
@@ -81,7 +76,7 @@ func scan(modules fs.FS) ([]step, error) {
 			return fmt.Errorf("duplicate migration version %d: %s and %s", v, s.module+"/"+s.name, p)
 		}
 		if parts[3] == "up" {
-			s.up = []string{"modules/" + p}
+			s.up = "modules/" + p
 		} else {
 			s.down = "modules/" + p
 		}
@@ -92,7 +87,7 @@ func scan(modules fs.FS) ([]step, error) {
 	}
 	var steps []step
 	for _, s := range versions {
-		if len(s.up) == 0 || s.down == "" {
+		if s.up == "" || s.down == "" {
 			return nil, fmt.Errorf("migration %d requires both up and down files", s.version)
 		}
 		steps = append(steps, *s)

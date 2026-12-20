@@ -7,6 +7,7 @@ import (
 	"github.com/tnurhidayah24/golang-migration/app/config"
 	"github.com/tnurhidayah24/golang-migration/app/database/migration"
 	repo "github.com/tnurhidayah24/golang-migration/app/database/repo/auth"
+	"github.com/tnurhidayah24/golang-migration/app/database/seeder"
 	auth "github.com/tnurhidayah24/golang-migration/app/service/auth"
 	"github.com/tnurhidayah24/golang-migration/app/utils"
 	"io"
@@ -40,41 +41,69 @@ func TestPostgresFlow(t *testing.T) {
 	if err := db.Raw("SELECT count(*) FROM public.golang_migrations").Scan(&versions).Error; err != nil {
 		t.Fatal(err)
 	}
-	for i := versions; i > 1; i-- {
-		if i == 2 {
-			// Reproduce the pre-upgrade integer history with both legacy versions applied.
-			var original time.Time
-			if err := db.Raw("SELECT applied_at FROM public.golang_migrations WHERE version=2").Scan(&original).Error; err != nil {
-				t.Fatal(err)
-			}
-			if err := db.Exec("ALTER TABLE public.golang_migrations DROP COLUMN checksum, DROP COLUMN module, ALTER COLUMN version TYPE integer").Error; err != nil {
-				t.Fatal(err)
-			}
-			for _, cmd := range []string{"validate", "status", "dry-run", "up", "validate"} {
-				if err := migration.Run(db, cmd, io.Discard); err != nil {
-					t.Fatal(cmd, err)
-				}
-			}
-			var intact bool
-			if err := db.Raw("SELECT count(*)=2 FROM public.golang_migrations WHERE version IN (1,2) AND module='legacy' AND length(checksum)=64 AND pg_typeof(version)='bigint'::regtype AND (version=1 OR applied_at=?)", original).Scan(&intact).Error; err != nil || !intact {
-				t.Fatalf("legacy history changed: %v", err)
-			}
-			for j := versions; j > 2; j-- {
-				if err := migration.Run(db, "down", io.Discard); err != nil {
-					t.Fatal(err)
-				}
-			}
+	runMigration := func(cmd string) {
+		t.Helper()
+		if err := migration.Run(db, cmd, io.Discard); err != nil {
+			t.Fatalf("migrate %s: %v", cmd, err)
 		}
-		if err := migration.Run(db, "down", io.Discard); err != nil {
+	}
+	execFixture := func(query string) {
+		t.Helper()
+		if err := db.Exec(query).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := migration.Run(db, "down", io.Discard); err == nil {
-		t.Fatal("baseline rollback must be blocked")
+	assertTrue := func(query string) {
+		t.Helper()
+		var ok bool
+		if err := db.Raw(query).Scan(&ok).Error; err != nil || !ok {
+			t.Fatalf("%s: %v", query, err)
+		}
 	}
+	// A fresh installation can roll back each timestamp in reverse dependency order.
+	for range versions {
+		runMigration("down")
+	}
+	assertTrue("SELECT to_regclass('auth.users') IS NULL AND to_regclass('testing.v_testing') IS NULL AND to_regclass('reference.testing_types') IS NULL")
+	if err := migration.Run(db, "down", io.Discard); err == nil {
+		t.Fatal("empty rollback accepted")
+	}
+	runMigration("up")
+	if err := seeder.Seed(db); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate the previous checksummed history, including any later generated modules.
+	execFixture(`DELETE FROM public.golang_migrations WHERE version BETWEEN 20200101000001 AND 20200101000007;
+ALTER TABLE public.golang_migrations DROP COLUMN protected;
+INSERT INTO public.golang_migrations(version,name,module,checksum,applied_at) VALUES
+(1,'baseline','legacy','79a7b973b9fb652dd51db4cbc4298e8a4dcfe471adf10998b79b0ed20826bf96','2023-01-01 UTC'),
+(2,'testing_type','legacy','20accabdd0778350127aa6f1b57d1f8bd82cea8602eb90111ae38db1d9ed0fa4','2023-02-01 UTC')`)
+	for _, cmd := range []string{"validate", "status", "dry-run"} {
+		runMigration(cmd)
+	}
+	assertTrue("SELECT count(*)=2 FROM public.golang_migrations WHERE version IN (1,2)")
+	if err := migration.Run(db, "check", io.Discard); err == nil {
+		t.Fatal("production accepted unconverted history")
+	}
+	runMigration("up")
+	runMigration("check")
+	assertTrue(`SELECT count(*)=6 FROM public.golang_migrations WHERE protected AND applied_at='2023-01-01 UTC'`)
+	assertTrue(`SELECT applied_at='2023-02-01 UTC' AND NOT protected FROM public.golang_migrations WHERE version=20200101000007`)
+	for i := versions; i > 6; i-- {
+		runMigration("down")
+	}
+	if err := migration.Run(db, "down", io.Discard); err == nil {
+		t.Fatal("rollback of adopted data accepted")
+	}
+	// Older integer-only history at 001 still needs the final index.
+	execFixture(`DELETE FROM public.golang_migrations;
+ALTER TABLE public.golang_migrations DROP COLUMN protected, DROP COLUMN checksum, DROP COLUMN module, ALTER COLUMN version TYPE integer;
+INSERT INTO public.golang_migrations(version,name) VALUES(1,'baseline')`)
 	if err := migration.Run(db, "check", io.Discard); err == nil {
 		t.Fatal("pending migration must block production startup")
 	}
+	runMigration("up")
+	assertTrue("SELECT to_regclass('testing.idx_testings_active_type_id') IS NOT NULL AND EXISTS(SELECT 1 FROM testing.v_testing)")
 	const email = "local@example.com"
 	const password = "temporary-test-password"
 	if err := auth.CreateUser(context.Background(), repo.New(db), email, []byte(password)); err != nil {

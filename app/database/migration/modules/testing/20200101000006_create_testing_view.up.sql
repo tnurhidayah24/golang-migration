@@ -1,4 +1,4 @@
-CREATE OR REPLACE VIEW testing.v_testing AS
+CREATE VIEW testing.v_testing AS
 SELECT t.id, t.name, t.created_at, t.updated_at, t.deleted_at,
        r.id AS testing_type_id, r.name AS testing_type_name
 FROM testing.testings t

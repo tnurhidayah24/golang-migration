@@ -168,15 +168,55 @@ docker compose up -d --wait app
 Pada aplikasi yang berjalan, gunakan `docker compose exec app ./golang-migration migrate status`.
 Perintah CLI `seed` mengisi data contoh secara eksplisit. Untuk rollback, hentikan
 app dan jalankan `docker compose run --rm --no-deps app ./golang-migration migrate down`.
-Perintah tersebut membatalkan satu versi. Baseline 001 mengadopsi tabel lama
-dan tidak bisa dihapus dengan down. Versi 002 menambah indeks filter jenis.
-Riwayat tersimpan di `public.golang_migrations`. Saat upgrade dari versi lama,
-jalankan `migrate up` sekali sebelum startup production, meski baru ada 001 dan 002.
-Perintah ini mengubah kolom versi menjadi `bigint` dan mengisi `module` serta
-`checksum` untuk riwayat lama. Nama, nomor, dan waktu penerapan 001 dan 002
-tetap sama. File asli di `table/` dan `view/` dibekukan. Jika ada migrasi lokal
-bernomor 003 atau lebih dengan format lama, rekonsiliasi riwayat itu dulu.
-Engine menolak riwayat yang tidak cocok. Jangan menghapus tabel riwayat.
+Perintah tersebut membatalkan satu versi terakhir secara global.
+**Cadangkan data lebih dulu.** Pada instalasi baru, rollback berulang bisa
+menghapus tabel beserta data akun, sesi, dan token. SQL down memakai
+`RESTRICT` agar objek lain yang bergantung pada tabel tidak ikut dihapus.
+
+### Struktur migrasi per modul
+
+Semua SQL ada di `app/database/migration/modules/<modul>/`. Setiap versi
+memiliki sepasang file `.up.sql` dan `.down.sql`. Tabel, view, dan indeks
+disimpan bersama modul pemiliknya. Urutan eksekusi mengikuti timestamp UTC
+global sehingga tabel referensi tersedia sebelum tabel yang memakainya.
+
+| Timestamp | Modul | Objek |
+| --- | --- | --- |
+| 20200101000001 | auth | Tabel users dan indeks email |
+| 20200101000002 | auth | Tabel sessions dan indeks sesi |
+| 20200101000003 | auth | Tabel refresh_tokens dan indeks sesi token |
+| 20200101000004 | reference | Tabel testing_types |
+| 20200101000005 | testing | Tabel testings |
+| 20200101000006 | testing | View v_testing |
+| 20200101000007 | testing | Indeks idx_testings_active_type_id |
+
+### Upgrade dari versi 001 dan 002
+
+Untuk database yang sudah memiliki riwayat di `public.golang_migrations`,
+cadangkan database dan hentikan aplikasi lama termasuk Air sebelum upgrade.
+Jalankan perintah berikut dari root repo dengan konfigurasi database tujuan
+atau gunakan binary baru melalui Compose seperti pada langkah deployment.
+
+```powershell
+go run . migrate validate
+go run . migrate dry-run
+go run . migrate up
+go run . migrate check
+```
+
+`validate` dan `dry-run` menampilkan rencana tanpa menulis ke database.
+Pada `up` pertama, engine memeriksa urutan, nama dan checksum yang tersedia,
+lalu mengonversi riwayat dalam satu transaksi. Entri 001 menjadi enam versi
+pertama dan 002 menjadi versi ketujuh. Masing-masing mewarisi `applied_at`
+entri asal. Objek yang sudah tercatat tidak dibuat ulang. Jika baru 001 yang
+diterapkan, indeks versi ketujuh masih pending dan dibuat oleh `up`.
+Migrasi timestamp yang sudah diterapkan setelah 002 tetap dipertahankan.
+
+Enam versi hasil konversi 001 dilindungi dari `down` melalui kolom
+`protected`. Setelah konversi, gunakan binary yang memahami riwayat timestamp.
+Jika database berisi tabel lama tanpa riwayat, versi lokal 003 dan seterusnya,
+atau riwayat yang tidak cocok, rekonsiliasi secara manual sebelum upgrade.
+Jangan menghapus tabel riwayat untuk memaksa migrasi.
 
 ### Model-first untuk artikel multibahasa
 
@@ -259,13 +299,13 @@ yang belum diterapkan. Commit kedua file bersama perubahan model.
 
 | Perintah | Fungsi |
 | --- | --- |
-| `go run . migrate validate --files` | Periksa nama, pasangan, versi, isi dasar dan checksum legacy tanpa database |
+| `go run . migrate validate --files` | Periksa nama, pasangan, versi dan isi dasar file SQL tanpa database |
 | `go run . migrate validate` | Cocokkan riwayat dan checksum dengan database, termasuk SQL down |
 | `go run . migrate status` | Tampilkan versi applied dan pending |
 | `go run . migrate dry-run` | Tampilkan SQL up yang pending tanpa menjalankannya |
 | `go run . migrate check` | Gagal jika upgrade riwayat atau migrasi masih pending |
 | `go run . migrate up` | Terapkan semua versi pending sesuai urutan |
-| `go run . migrate down` | Batalkan satu versi terakhir selain 001 |
+| `go run . migrate down` | Batalkan satu versi terakhir jika tidak dilindungi |
 
 Checksum SHA-256 menormalkan CRLF ke LF. Jangan edit file yang sudah diterapkan.
 Validasi file tidak menjalankan SQL. Uji migrasi pada PostgreSQL sementara.

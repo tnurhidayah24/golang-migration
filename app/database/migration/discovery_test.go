@@ -11,8 +11,13 @@ func TestEmbeddedPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(steps) < 2 || steps[0].version != 1 || steps[0].down != "" || steps[1].version != 2 || len(steps[0].up) != 2 {
-		t.Fatal("legacy plan changed")
+	if err := verifyMapping(steps, 7); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range steps {
+		if s.version < 10000000000000 || s.up == "" || s.down == "" {
+			t.Fatalf("invalid timestamp migration: %+v", s)
+		}
 	}
 }
 
@@ -41,7 +46,7 @@ func TestGlobalVersions(t *testing.T) {
 }
 
 func TestFingerprint(t *testing.T) {
-	s := step{up: []string{"up"}, down: "down"}
+	s := step{up: "up", down: "down"}
 	src := fstest.MapFS{"up": {Data: []byte("SELECT 1;\r\n")}, "down": {Data: []byte("SELECT 2;")}}
 	hash := func() string {
 		t.Helper()
