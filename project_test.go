@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/hex"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -10,16 +11,23 @@ import (
 	"github.com/tnurhidayah24/golang-migration/app/generator"
 )
 
-func TestStarter(t *testing.T) {
+func TestInvalidModuleOptions(t *testing.T) {
+	dest := filepath.Join(t.TempDir(), "shop")
+	for _, options := range [][]string{
+		{"--github", "team", "--module", "example.com/shop"},
+		{"--github="}, {"--module="}, {"--github", "team/shop"},
+		{"--github", "bad--team"}, {"--module", "https://example.com/shop"},
+		{"--module", "example.com/../shop"},
+	} {
+		if err := run(append([]string{"new", "shop", "--dir", dest, "--dry-run"}, options...)); err == nil {
+			t.Errorf("accepted invalid options %v", options)
+		}
+	}
+}
 
+func TestStarter(t *testing.T) {
 	root := t.TempDir()
 	dest := filepath.Join(root, "toko-online")
-	mod, err := os.ReadFile("go.mod")
-	if err != nil {
-		t.Fatal(err)
-	}
-	original := strings.Fields(string(mod))[1]
-	module := original[:strings.LastIndex(original, "/")+1] + "toko-online"
 	if run([]string{"new"}) == nil {
 		t.Fatal("missing name accepted")
 	}
@@ -44,11 +52,18 @@ func TestStarter(t *testing.T) {
 		return string(b)
 	}
 	var previous string
-	for _, sample := range []bool{false, true} {
-		if sample {
-			dest = filepath.Join(root, "with-example")
-		}
-		args := []string{"new", "toko-online", "--dir", dest}
+	for _, tc := range []struct {
+		module  string
+		options []string
+		sample  bool
+	}{
+		{"toko-online", nil, false},
+		{"github.com/my-team/toko-online", []string{"--github", "my-team"}, true},
+		{"gitlab.com/company/shop", []string{"--module", "gitlab.com/company/shop"}, false},
+	} {
+		module, sample := tc.module, tc.sample
+		dest := filepath.Join(t.TempDir(), "toko-online")
+		args := append([]string{"new", "toko-online", "--dir", dest}, tc.options...)
 		if sample {
 			args = append(args, "--with-testing")
 		}
@@ -58,7 +73,7 @@ func TestStarter(t *testing.T) {
 		if !strings.HasPrefix(read(dest, "go.mod"), "module "+module+"\n") && !strings.HasPrefix(read(dest, "go.mod"), "module "+module+"\r\n") {
 			t.Fatal("module not renamed")
 		}
-		if !strings.Contains(read(dest, "main.go"), module+"/app") {
+		if !strings.Contains(read(dest, "main.go"), "\""+module+"/app") {
 			t.Fatal("imports not updated")
 		}
 		if _, err := os.Stat(filepath.Join(dest, "app/generator/project.go")); !os.IsNotExist(err) || strings.Contains(read(dest, "main.go"), "generator.NewProject") {
@@ -100,6 +115,14 @@ func TestStarter(t *testing.T) {
 		}
 		if !strings.Contains(read(dest, "app/graphql/schema/product/product.go"), module+"/app/graphql/pagination") {
 			t.Fatal("generator did not use renamed imports")
+		}
+		if !testing.Short() {
+			build := exec.Command("go", "build", "./...")
+			build.Dir = dest
+			build.Env = append(os.Environ(), "GOWORK=off")
+			if output, err := build.CombinedOutput(); err != nil {
+				t.Fatalf("build %s: %v\n%s", module, err, output)
+			}
 		}
 	}
 }

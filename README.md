@@ -17,15 +17,24 @@ go run . new toko-online
 cd ../toko-online
 ```
 
-**Nama akun GitHub tidak terdeteksi otomatis.** Generator membaca path modul
-dari `go.mod` starter dan mengganti bagian terakhir dengan nama proyek.
-Dengan konfigurasi bawaan, siapa pun yang menjalankan perintah di atas akan
-mendapatkan `github.com/tnurhidayah24/toko-online`, termasuk setelah melakukan
-fork jika `go.mod` masih sama. Perintah ini hanya membuat proyek lokal dan
-tidak membuat repositori di GitHub.
+Secara default, **nama proyek menjadi path modul Go**. Jalankan `go list -m`
+di folder baru untuk memeriksa hasilnya. Pada contoh di atas, hasilnya
+adalah `toko-online`.
 
-Jika repo tujuan milik akun atau organisasi lain, ikuti
-[panduan mengganti path modul](#mengganti-path-modul-go) di folder proyek baru.
+Jika sudah tahu lokasi repositori, pilih salah satu perintah berikut saat
+membuat proyek. Ketiganya membuat folder lokal yang sama, `../toko-online`.
+
+| Perintah dari folder starter | Path modul di `go.mod` dan import internal |
+| --- | --- |
+| `go run . new toko-online` | `toko-online` |
+| `go run . new toko-online --github my-team` | `github.com/my-team/toko-online` |
+| `go run . new toko-online --module gitlab.com/perusahaan/shop` | `gitlab.com/perusahaan/shop` |
+
+Isi `--github` dengan nama akun atau organisasi GitHub. Untuk `--module`,
+berikan path lengkap tanpa `https://` atau akhiran `.git`. Generator memakai
+path tersebut apa adanya. Gunakan hanya satu dari kedua opsi ini. Keduanya
+bisa dipadukan dengan `--dry-run`, `--dir` dan `--with-testing`.
+Perintah ini tidak membuat repositori di layanan Git.
 
 ### Opsi pembuatan proyek
 
@@ -77,12 +86,15 @@ Jika berbeda, gunakan path repo tujuan tanpa `https://` atau akhiran `.git`.
 | GitLab organisasi | `gitlab.com/perusahaan/toko-online` |
 | Server Git internal | `git.example.com/tim/toko-online` |
 
-1. Buka **hanya folder proyek baru** di VS Code. Tekan **Ctrl+Shift+H**
-   dan matikan mode regex (`.*`).
-2. Cari path lengkap dari hasil `go list -m`. Isi kolom pengganti dengan
-   path tujuan. Pada **Files to include**, masukkan `go.mod, **/*.go`.
-3. Tinjau hasilnya, lalu pilih **Replace All** dan simpan. Pastikan baris
-   `module` di `go.mod` dan semua import internal, termasuk file tes, ikut berubah.
+Contoh berikut mengganti `toko-online` menjadi `github.com/johndoe/toko-online`.
+Sesuaikan kedua path dengan proyekmu.
+
+1. Jalankan `go mod edit -module=github.com/johndoe/toko-online` di folder proyek.
+2. Buka folder proyek di VS Code. Tekan **Ctrl+Shift+H**, matikan mode regex
+   (`.*`) dan masukkan `**/*.go` pada **Files to include**.
+3. Cari `"toko-online/` dan ganti dengan `"github.com/johndoe/toko-online/`.
+   Sertakan tanda kutip pembuka dan garis miring agar pencarian hanya mencakup
+   awalan path. Tinjau hasilnya, lalu pilih **Replace All** dan simpan.
 4. Verifikasi dari terminal proyek baru.
 
    ```powershell

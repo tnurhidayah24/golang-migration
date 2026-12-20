@@ -10,21 +10,26 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 )
 
-// NewProject scaffolds a sibling directory using the starter's Go module prefix.
+// NewProject uses the project name as the Go module path unless overridden.
 func NewProject(args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("new", flag.ContinueOnError)
 	flags.SetOutput(out)
 	include := flags.Bool("with-testing", false, "include the testing example and reference data")
 	dry := flags.Bool("dry-run", false, "validate without writing files")
 	dir := flags.String("dir", "", "override the destination directory")
-	flags.Usage = func() { fmt.Fprintln(out, "Usage: go run . new NAME [--with-testing] [--dry-run] [--dir PATH]") }
+	github := flags.String("github", "", "GitHub account or organization")
+	custom := flags.String("module", "", "explicit Go module path")
+	const usage = "Usage: go run . new NAME [--github OWNER | --module PATH] [--with-testing] [--dry-run] [--dir PATH]"
+	flags.Usage = func() {
+		fmt.Fprintln(out, usage)
+		flags.PrintDefaults()
+	}
 	// Allow flags before or after the project name.
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		args = slices.Concat(args[1:], args[:1])
@@ -36,11 +41,25 @@ func NewProject(args []string, out io.Writer) error {
 		return err
 	}
 	if flags.NArg() != 1 {
-		return errors.New("usage: go run . new NAME [--with-testing] [--dry-run] [--dir PATH]")
+		return errors.New(usage)
 	}
 	name := flags.Arg(0)
 	if !projectName.MatchString(name) || !filepath.IsLocal(name) {
 		return fmt.Errorf("invalid project name %q: use letters, digits, hyphens or underscores", name)
+	}
+	set := map[string]bool{}
+	flags.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	module := name
+	switch {
+	case set["github"] && set["module"]:
+		return errors.New("--github and --module cannot be used together")
+	case set["github"]:
+		if !githubOwner.MatchString(*github) || strings.Contains(*github, "--") {
+			return fmt.Errorf("invalid GitHub account or organization %q", *github)
+		}
+		module = "github.com/" + *github + "/" + name
+	case set["module"]:
+		module = *custom
 	}
 	dest := *dir
 	if dest == "" {
@@ -55,7 +74,6 @@ func NewProject(args []string, out io.Writer) error {
 		return errors.New("run new from the starter repository root")
 	}
 	old := fields[1]
-	module := path.Join(path.Dir(old), name)
 	if err := createProject(old, module, dest, *include, *dry); err != nil {
 		return err
 	}
@@ -64,6 +82,7 @@ func NewProject(args []string, out io.Writer) error {
 }
 
 var projectName = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_-]*$")
+var githubOwner = regexp.MustCompile("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$")
 var modulePath = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_.-]*(/[a-zA-Z0-9][a-zA-Z0-9_.-]*)*$")
 
 func createProject(old, module, dest string, example, dry bool) error {
