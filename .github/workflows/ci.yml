@@ -33,6 +33,11 @@ jobs:
             exit 1
           fi
       - run: go mod verify
+      - name: Check embedded starter template
+        if: hashFiles('app/generator/project.go') != ''
+        run: |
+          go generate ./app/generator
+          git diff --exit-code -- app/generator/starter.zip
       - run: go vet ./...
       - run: go run . migrate validate --files
       - run: go test -race -count=1 ./...

@@ -1,7 +1,10 @@
 package generator
 
 import (
+	"archive/zip"
+	"bytes"
 	"crypto/rand"
+	_ "embed"
 	"encoding/hex"
 	"errors"
 	"flag"
@@ -16,8 +19,40 @@ import (
 	"strings"
 )
 
-// NewProject uses the project name as the Go module path unless overridden.
+//go:generate go run ../../internal/packstarter
+//go:embed starter.zip
+var starterZip []byte
+
+// NewProject keeps local edits when running from the starter checkout.
 func NewProject(args []string, out io.Writer) error {
+	if _, err := os.Stat("app/generator/project.go"); os.IsNotExist(err) {
+		return bundledProject(args, out)
+	}
+	return newProject(os.DirFS("."), "..", args, out)
+}
+
+// GoStarter runs the standalone CLI without reading the caller's project.
+func GoStarter(args []string, out io.Writer) error {
+	const usage = "Usage: gostarter new NAME [options]\nRun gostarter new --help for options."
+	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
+		fmt.Fprintln(out, usage)
+		return nil
+	}
+	if args[0] != "new" {
+		return errors.New(usage)
+	}
+	return bundledProject(args[1:], out)
+}
+
+func bundledProject(args []string, out io.Writer) error {
+	root, err := zip.NewReader(bytes.NewReader(starterZip), int64(len(starterZip)))
+	if err != nil {
+		return fmt.Errorf("open embedded starter: %w", err)
+	}
+	return newProject(root, ".", args, out)
+}
+
+func newProject(root fs.FS, parent string, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("new", flag.ContinueOnError)
 	flags.SetOutput(out)
 	include := flags.Bool("with-testing", false, "include the testing example and reference data")
@@ -25,7 +60,7 @@ func NewProject(args []string, out io.Writer) error {
 	dir := flags.String("dir", "", "override the destination directory")
 	github := flags.String("github", "", "GitHub account or organization")
 	custom := flags.String("module", "", "explicit Go module path")
-	const usage = "Usage: go run . new NAME [--github OWNER | --module PATH] [--with-testing] [--dry-run] [--dir PATH]"
+	const usage = "Usage: gostarter new NAME [--github OWNER | --module PATH] [--with-testing] [--dry-run] [--dir PATH]"
 	flags.Usage = func() {
 		fmt.Fprintln(out, usage)
 		flags.PrintDefaults()
@@ -63,9 +98,9 @@ func NewProject(args []string, out io.Writer) error {
 	}
 	dest := *dir
 	if dest == "" {
-		dest = filepath.Join("..", name)
+		dest = filepath.Join(parent, name)
 	}
-	mod, err := os.ReadFile("go.mod")
+	mod, err := fs.ReadFile(root, "go.mod")
 	if err != nil {
 		return err
 	}
@@ -74,7 +109,7 @@ func NewProject(args []string, out io.Writer) error {
 		return errors.New("run new from the starter repository root")
 	}
 	old := fields[1]
-	if err := createProject(old, module, dest, *include, *dry); err != nil {
+	if err := createProject(root, old, module, dest, *include, *dry); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "Project %s -> %s (testing=%t, dry-run=%t)\n", module, dest, *include, *dry)
@@ -85,7 +120,7 @@ var projectName = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_-]*$")
 var githubOwner = regexp.MustCompile("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$")
 var modulePath = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_.-]*(/[a-zA-Z0-9][a-zA-Z0-9_.-]*)*$")
 
-func createProject(old, module, dest string, example, dry bool) error {
+func createProject(root fs.FS, old, module, dest string, example, dry bool) error {
 	if !modulePath.MatchString(module) || strings.Contains(module, "..") || strings.Contains(module, "./") || strings.HasSuffix(module, ".") {
 		return fmt.Errorf("invalid Go module path %q", module)
 	}
@@ -93,39 +128,14 @@ func createProject(old, module, dest string, example, dry bool) error {
 	if _, err := os.Lstat(dest); !os.IsNotExist(err) {
 		return fmt.Errorf("destination must be a new directory: %s", dest)
 	}
-	root := os.DirFS(".")
-	paths := []string{
-		"go.mod", "go.sum", "main.go", "README.md", "Dockerfile", ".air.toml",
-		".gitignore", ".dockerignore", ".env.example", "compose.yaml", "compose.dev.yaml",
-		"compose.test.yaml", ".github/workflows/ci.yml", ".github/templates/cd.yml.disabled",
-	}
-	err := fs.WalkDir(root, "app", func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return nil
-		}
-		if p == "app/generator/project.go" || (!example && isExample(p)) {
-			return nil
-		}
-		switch filepath.Ext(p) {
-		case ".go", ".sql", ".tmpl", ".sh", ".md":
-			paths = append(paths, p)
-		}
-		return nil
-	})
+	paths, err := ProjectFiles(root)
 	if err != nil {
 		return err
 	}
 	output := make(map[string][]byte, len(paths))
 	for _, p := range paths {
-		info, err := fs.Lstat(root, p)
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("expected regular file: %s", p)
+		if !example && isExample(p) {
+			continue
 		}
 		data, err := fs.ReadFile(root, p)
 		if err != nil {
@@ -150,6 +160,48 @@ func createProject(old, module, dest string, example, dry bool) error {
 		}
 		output[p] = data
 	}
+	return writeProject(output, dest, dry)
+}
+
+// ProjectFiles lists the regular template files shared by local and bundled generation.
+func ProjectFiles(root fs.FS) ([]string, error) {
+	paths := []string{
+		"go.mod", "go.sum", "main.go", "README.md", "Dockerfile", ".air.toml",
+		".gitignore", ".dockerignore", ".env.example", "compose.yaml", "compose.dev.yaml",
+		"compose.test.yaml", ".github/workflows/ci.yml", ".github/templates/cd.yml.disabled",
+	}
+	err := fs.WalkDir(root, "app", func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if p == "app/generator/project.go" {
+			return nil
+		}
+		switch filepath.Ext(p) {
+		case ".go", ".sql", ".tmpl", ".sh", ".md":
+			paths = append(paths, p)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range paths {
+		info, err := fs.Lstat(root, p)
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("expected regular file: %s", p)
+		}
+	}
+	return paths, nil
+}
+
+func writeProject(output map[string][]byte, dest string, dry bool) error {
 	if dry {
 		return nil
 	}

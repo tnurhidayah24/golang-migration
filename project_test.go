@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/hex"
 	"os"
 	"os/exec"
@@ -10,6 +11,36 @@ import (
 
 	"github.com/tnurhidayah24/golang-migration/app/generator"
 )
+
+func TestGoStarterOutsideCheckout(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("GOPROXY", "off")
+	var out bytes.Buffer
+	if err := generator.GoStarter([]string{"new", "shop", "--dry-run"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat("shop"); !os.IsNotExist(err) {
+		t.Fatal("dry run wrote a project")
+	}
+	if err := generator.GoStarter([]string{"new", "shop", "--github", "my-team", "--with-testing"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	mod, err := os.ReadFile("shop/go.mod")
+	if err != nil || !strings.HasPrefix(string(mod), "module github.com/my-team/shop\n") {
+		t.Fatalf("unexpected go.mod: %v", err)
+	}
+	for _, path := range []string{"shop/.env", "shop/app/graphql/schema/testing", "shop/.github/workflows/ci.yml"} {
+		if _, err := os.Stat(path); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := generator.GoStarter([]string{"new", "shop"}, &out); err == nil {
+		t.Fatal("overwrote existing project")
+	}
+	if err := generator.GoStarter([]string{"unknown"}, &out); err == nil {
+		t.Fatal("accepted unknown command")
+	}
+}
 
 func TestInvalidModuleOptions(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "shop")

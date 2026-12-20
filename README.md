@@ -8,8 +8,40 @@ dengan Compose v2. Mulai dari [CRUD GraphQL](#dari-modul-pertama-sampai-crud-gra
 <!-- starter:source -->
 ## Memulai proyek baru
 
-Jalankan dari folder utama starter kit. Baris pertama menampilkan rencana
-tanpa menulis file. Baris kedua membuat proyek.
+Pilih satu dari tiga cara berikut. Untuk membuat proyek, cukup siapkan Go.
+Docker dan PostgreSQL baru diperlukan saat menjalankan stack Compose.
+
+### 1. Tanpa clone atau instalasi CLI
+
+Buka terminal di folder tempat kamu menyimpan proyek. Go mengunduh dan
+menjalankan CLI, lalu membuat subfolder `toko-online`.
+
+```powershell
+go run github.com/tnurhidayah24/golang-migration/cmd/gostarter@latest new toko-online
+cd toko-online
+```
+
+### 2. Instal gostarter untuk pemakaian rutin
+
+```powershell
+go install github.com/tnurhidayah24/golang-migration/cmd/gostarter@latest
+gostarter new toko-online --dry-run
+gostarter new toko-online
+cd toko-online
+```
+
+Jika terminal belum mengenali `gostarter`, tambahkan folder dari `go env GOBIN`
+ke `PATH`. Jika hasilnya kosong, gunakan subfolder `bin` dari `go env GOPATH`.
+Buka terminal baru dan coba `gostarter --help`.
+
+CLI membawa template di dalam binary sehingga pembuatan proyek bisa berjalan
+offline. Build pertama proyek mungkin perlu mengunduh dependensi. Ulangi
+perintah `go install` untuk memperbarui CLI dan template.
+
+### 3. Dari checkout lokal starter kit
+
+Jalankan di folder utama starter kit untuk memakai file lokal, termasuk
+perubahan yang belum dirilis. Proyek dibuat sejajar dengan folder starter.
 
 ```powershell
 go run . new toko-online --dry-run
@@ -21,14 +53,16 @@ Secara default, **nama proyek menjadi path modul Go**. Jalankan `go list -m`
 di folder baru untuk memeriksa hasilnya. Pada contoh di atas, hasilnya
 adalah `toko-online`.
 
-Jika sudah tahu lokasi repositori, pilih salah satu perintah berikut saat
-membuat proyek. Ketiganya membuat folder lokal yang sama, `../toko-online`.
+### Memilih path modul
 
-| Perintah dari folder starter | Path modul di `go.mod` dan import internal |
+Semua cara di atas menerima opsi yang sama setelah `new`. Pilih satu contoh
+sesuai lokasi repositori.
+
+| Perintah CLI | Path modul di `go.mod` dan import internal |
 | --- | --- |
-| `go run . new toko-online` | `toko-online` |
-| `go run . new toko-online --github my-team` | `github.com/my-team/toko-online` |
-| `go run . new toko-online --module gitlab.com/perusahaan/shop` | `gitlab.com/perusahaan/shop` |
+| `gostarter new toko-online` | `toko-online` |
+| `gostarter new toko-online --github my-team` | `github.com/my-team/toko-online` |
+| `gostarter new toko-online --module gitlab.com/perusahaan/shop` | `gitlab.com/perusahaan/shop` |
 
 Isi `--github` dengan nama akun atau organisasi GitHub. Untuk `--module`,
 berikan path lengkap tanpa `https://` atau akhiran `.git`. Generator memakai
@@ -38,8 +72,8 @@ Perintah ini tidak membuat repositori di layanan Git.
 
 ### Opsi pembuatan proyek
 
-Secara default, proyek berisi autentikasi tanpa contoh `testing`. Folder
-tujuan dibuat sejajar dengan starter. Folder yang sudah ada tidak ditimpa.
+Secara default, proyek berisi autentikasi tanpa contoh `testing`.
+Folder yang sudah ada tidak ditimpa.
 Awali nama proyek dengan huruf atau angka. Karakter berikutnya boleh berupa
 huruf, angka, `-` atau `_`.
 
@@ -52,8 +86,24 @@ huruf, angka, `-` atau `_`.
 Generator menyesuaikan `go.mod`, import Go dan README, lalu membuat
 `.env` development dengan JWT secret dan password PostgreSQL acak.
 Riwayat Git, `.env` sumber dan perintah inisialisasi tetap di repo starter.
-Gunakan checkout starter bersih karena kode lain yang sudah ditambahkan
-ke `app/` juga ikut disalin. Inisialisasi tidak membuka database.
+Saat memakai checkout lokal, kode tambahan di `app/` juga ikut disalin.
+Inisialisasi tidak membuka database.
+
+### Memperbarui template CLI untuk rilis
+
+Untuk pengelola starter kit, daftarkan file template baru di Git, lalu
+jalankan dari root repo sebelum merilis perubahan.
+
+```powershell
+go generate ./app/generator
+go test ./...
+go run ./cmd/gostarter new toko-online --dry-run
+```
+
+Sertakan `app/generator/starter.zip` dalam commit bersama sumbernya.
+Perintah `@latest` memerlukan versi yang sudah tersedia di repositori Go.
+Publikasikan tag versi semantik baru yang memuat `cmd/gostarter` dan arsip
+tersebut agar pengguna mendapat pembaruan.
 
 ### Melepas contoh testing
 
