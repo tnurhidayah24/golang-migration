@@ -1,0 +1,55 @@
+package {{name}}
+import(
+ "context"
+
+ "github.com/gin-gonic/gin"
+ "{{base}}/app/rest/request"
+ input "{{base}}/app/rest/request/{{name}}"
+ "{{base}}/app/rest/response"
+ output "{{base}}/app/rest/response/{{name}}"
+ service "{{base}}/app/service/{{name}}"
+)
+
+type Handler struct{Service *service.Service}
+
+func(h Handler)List(ctx context.Context,c *gin.Context,_ []byte)(any,error){
+ q,err:=request.List(c.Request)
+ if err!=nil{return nil,err}
+ rows,total,err:=h.Service.List(ctx,q)
+ if err!=nil{return nil,err}
+ items:=make([]output.Item,len(rows))
+ for i:=range rows{items[i]=output.FromModel(&rows[i])}
+ return response.Page(q,items,total),nil
+}
+
+func(h Handler)Get(ctx context.Context,c *gin.Context,_ []byte)(any,error){
+ id,err:=request.ID(c.Param("id"))
+ if err!=nil{return nil,err}
+ row,err:=h.Service.Get(ctx,id)
+ if err!=nil{return nil,err}
+ return output.FromModel(row),nil
+}
+
+func(h Handler)Create(ctx context.Context,_ *gin.Context,body []byte)(any,error){
+ return h.save(ctx,0,body)
+}
+
+func(h Handler)Update(ctx context.Context,c *gin.Context,body []byte)(any,error){
+ id,err:=request.ID(c.Param("id"))
+ if err!=nil{return nil,err}
+ return h.save(ctx,id,body)
+}
+
+func(h Handler)save(ctx context.Context,id int,body []byte)(any,error){
+ var in input.Write
+ if err:=request.Decode(body,&in);err!=nil{return nil,err}
+ row,err:=h.Service.Save(ctx,id,in.Name)
+ if err!=nil{return nil,err}
+ return output.FromModel(row),nil
+}
+
+func(h Handler)Delete(ctx context.Context,c *gin.Context,_ []byte)(any,error){
+ id,err:=request.ID(c.Param("id"))
+ if err!=nil{return nil,err}
+ return response.Success{Success:true},h.Service.Delete(ctx,id)
+}

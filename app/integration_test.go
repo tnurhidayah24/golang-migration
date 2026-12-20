@@ -3,7 +3,9 @@ package app
 import (
 	"bytes"
 	"context"
+	// starter:graphql
 	"encoding/json"
+	// starter:api-end
 	"github.com/tnurhidayah24/golang-migration/app/config"
 	"github.com/tnurhidayah24/golang-migration/app/database/migration"
 	repo "github.com/tnurhidayah24/golang-migration/app/database/repo/auth"
@@ -80,6 +82,8 @@ func TestPostgresFlow(t *testing.T) {
 			t.Fatal(path, w.Code)
 		}
 	}
+	// starter:rest-line testRESTFlow(t,a,db,email,password)
+	// starter:graphql
 	call := func(query string, vars map[string]any, token string, status int) map[string]any {
 		t.Helper()
 		b, _ := json.Marshal(map[string]any{"query": query, "variables": vars})
@@ -144,6 +148,7 @@ func TestPostgresFlow(t *testing.T) {
 	const refresh = "mutation Refresh($token:String!){refreshToken(refresh_token:$token){access_token refresh_token}}"
 	old := map[string]any{"token": tokens["refresh_token"]}
 	next := call(refresh, old, "", 200)["refreshToken"].(map[string]any)
+	// starter:api-end
 	t.Run("cleanup", func(t *testing.T) {
 		ctx := context.Background()
 		r := repo.New(db)
@@ -185,18 +190,22 @@ func TestPostgresFlow(t *testing.T) {
 			t.Fatalf("retention or cascade failed: %v", err)
 		}
 	})
+	// starter:graphql
 	call(list, nil, next["access_token"].(string), 200)
 	call(refresh, old, "", 401)
 	call(list, nil, next["access_token"].(string), 401)
 	access = call(login, vars, "", 200)["login"].(map[string]any)["access_token"].(string)
 	call("mutation {logout{success}}", nil, access, 200)
 	call(list, nil, access, 401)
+	// starter:api-end
 	cfg.API.Development = false
 	prod, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer prod.pool.Close()
+	// starter:graphql
 	a = prod
 	call("{__schema{queryType{name}}}", nil, "", 400)
+	// starter:api-end
 }

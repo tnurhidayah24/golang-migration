@@ -45,6 +45,7 @@ func TestGoStarterOutsideCheckout(t *testing.T) {
 func TestInvalidModuleOptions(t *testing.T) {
 	dest := filepath.Join(t.TempDir(), "shop")
 	for _, options := range [][]string{
+		{"--api", "unknown"}, {"--api="},
 		{"--github", "team", "--module", "example.com/shop"},
 		{"--github="}, {"--module="}, {"--github", "team/shop"},
 		{"--github", "bad--team"}, {"--module", "https://example.com/shop"},
@@ -53,6 +54,47 @@ func TestInvalidModuleOptions(t *testing.T) {
 		if err := run(append([]string{"new", "shop", "--dir", dest, "--dry-run"}, options...)); err == nil {
 			t.Errorf("accepted invalid options %v", options)
 		}
+	}
+}
+
+func TestEmbeddedAPIModes(t *testing.T) {
+	for _, mode := range []string{"graphql", "rest", "hybrid"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "shop")
+			args := []string{"new", "shop", "--dir", dir, "--api", mode}
+			if err := generator.GoStarter(args, os.Stdout); err != nil {
+				t.Fatal(err)
+			}
+			if err := generator.Generate(dir, "product", false, os.Stdout); err != nil {
+				t.Fatal(err)
+			}
+			for path, want := range map[string]bool{
+				"app/graphql/schema/product/product.go": mode != "rest",
+				"app/rest/request/product/product.go":   mode != "graphql",
+				"app/rest/response/product/product.go":  mode != "graphql",
+				"app/rest/routes/product/product.go":    mode != "graphql",
+				"app/rest/handler/product/product.go":   mode != "graphql",
+				"app/rest/routes/root-routes.go":        mode != "graphql",
+				"app/graphql":                           mode != "rest",
+				"app/rest":                              mode != "graphql",
+			} {
+				if _, err := os.Stat(filepath.Join(dir, path)); (err == nil) != want {
+					t.Fatalf("%s present=%t, want %t", path, err == nil, want)
+				}
+			}
+			mod, err := os.ReadFile(filepath.Join(dir, "go.mod"))
+			if err != nil || bytes.Contains(mod, []byte("github.com/graphql-go/")) != (mode != "rest") {
+				t.Fatalf("incorrect dependencies for %s: %v", mode, err)
+			}
+			if !testing.Short() {
+				cmd := exec.Command("go", "test", "./...")
+				cmd.Dir = dir
+				cmd.Env = append(os.Environ(), "GOWORK=off", "RUN_ISOLATED_DB_TEST=0")
+				if output, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("%v\n%s", err, output)
+				}
+			}
+		})
 	}
 }
 

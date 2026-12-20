@@ -10,7 +10,19 @@ import (
 
 func TestPlanAndRegistration(t *testing.T) {
 	root := t.TempDir()
-	for _, name := range []string{"go.mod", "app/database/migration/modules/README.md", "app/graphql/schema/root-query.go", "app/graphql/schema/root-mutation.go", "app/graphql/schema/root-schema.go", "app/database/seeder/seeder.go"} {
+	source := filepath.Join("..", "..")
+	graphql, rest, err := transports(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := []string{"go.mod", "app/database/migration/modules/README.md", "app/database/seeder/seeder.go"}
+	if graphql {
+		files = append(files, "app/graphql/schema/root-query.go", "app/graphql/schema/root-mutation.go", "app/graphql/schema/root-schema.go")
+	}
+	if rest {
+		files = append(files, restRoot)
+	}
+	for _, name := range files {
 		b, err := os.ReadFile(filepath.Join("..", "..", name))
 		if err != nil {
 			t.Fatal(err)
@@ -39,6 +51,17 @@ func TestPlanAndRegistration(t *testing.T) {
 		if err := Generate(root, name, false, io.Discard); err != nil {
 			t.Fatal(err)
 		}
+		if rest && name == "sample_book" {
+			path := filepath.Join(root, restRoot)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := strings.Replace(string(data), `access.Role("admin", sample_bookAPI.Update)`, `access.Role("editor", sample_bookAPI.Update)`, 1)
+			if err := os.WriteFile(path, []byte(text), 0644); err != nil {
+				t.Fatal(err)
+			}
+		}
 		table := `"` + name + `".mod_` + name
 		for file, want := range map[string][]string{
 			"migration/modules/" + name + "/*_create_" + name + ".up.sql":   {`CREATE SCHEMA IF NOT EXISTS "` + name + `";`, "CREATE TABLE " + table + " ("},
@@ -63,11 +86,21 @@ func TestPlanAndRegistration(t *testing.T) {
 		}
 	}
 	path := filepath.Join(root, "app/graphql/schema/root-mutation.go")
+	fields := []string{"createSampleBook", "deleteSampleAuthor"}
+	if rest {
+		path = filepath.Join(root, restRoot)
+		fields = []string{
+			`access.Auth(sample_bookAPI.List)`,
+			`access.Role("editor", sample_bookAPI.Update)`,
+			`access.Role("admin", sample_authorAPI.Delete)`,
+			`sample_bookRoutes.New(db)`,
+		}
+	}
 	before, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, field := range []string{"createSampleBook", "deleteSampleAuthor"} {
+	for _, field := range fields {
 		if !strings.Contains(string(before), field) {
 			t.Fatal("missing field", field)
 		}

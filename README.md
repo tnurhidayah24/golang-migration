@@ -1,7 +1,7 @@
-# Go GraphQL dan PostgreSQL
+# GoStarter dan PostgreSQL
 
 Gunakan Go 1.26.12 atau lebih baru untuk perintah lokal dan Docker Desktop
-dengan Compose v2. Mulai dari [CRUD GraphQL](#dari-modul-pertama-sampai-crud-graphql),
+dengan Compose v2. Mulai dari [contoh CRUD](#dari-modul-pertama-sampai-crud),
 [generator modul](#generator-modul) atau
 [CI dan template CD](#ci-dan-template-cd).
 
@@ -52,6 +52,24 @@ cd ../toko-online
 Secara default, **nama proyek menjadi path modul Go**. Jalankan `go list -m`
 di folder baru untuk memeriksa hasilnya. Pada contoh di atas, hasilnya
 adalah `toko-online`.
+
+### Memilih API
+
+Pilih mode saat membuat proyek. Tanpa `--api`, GoStarter tetap memakai
+`graphql`. Mode berlaku untuk proyek baru dan semua modul yang dibuat di dalamnya.
+
+| Perintah | Endpoint aplikasi |
+| --- | --- |
+| `gostarter new toko-gql --api graphql` | GraphQL di `/` |
+| `gostarter new toko-rest --api rest` | REST di `/api/v1` tanpa dependensi GraphQL |
+| `gostarter new toko-online --api hybrid` | GraphQL di `/` dan REST di `/api/v1` |
+
+Untuk mencoba dari checkout ini sebelum rilis, gunakan
+`go run . new toko-online --api hybrid`. CLI v1.0.0 belum mengenal `--api`.
+Untuk memasang CLI dari checkout lokal, jalankan `go install ./cmd/gostarter`.
+Opsi ini bisa digabung dengan `--github`, `--module`, `--dir`, `--dry-run`
+dan `--with-testing`. Contoh testing menyediakan pembacaan data lewat API
+yang dipilih, termasuk `GET /api/v1/testing` pada REST.
 
 ### Memilih path modul
 
@@ -127,7 +145,7 @@ baru setelah mencadangkan data dan memeriksa foreign key serta view.
 ## Mengganti path modul Go
 
 Jalankan `go list -m` di folder proyek baru untuk melihat path modul saat ini.
-Jika sudah sesuai, lanjutkan ke [panduan CRUD](#dari-modul-pertama-sampai-crud-graphql).
+Jika sudah sesuai, lanjutkan ke [panduan CRUD](#dari-modul-pertama-sampai-crud).
 Jika berbeda, gunakan path repo tujuan tanpa `https://` atau akhiran `.git`.
 
 | Lokasi repo | Contoh path modul |
@@ -154,7 +172,7 @@ Sesuaikan kedua path dengan proyekmu.
 
 Generator modul berikutnya akan membaca path baru dari `go.mod`.
 
-## Dari modul pertama sampai CRUD GraphQL
+## Dari modul pertama sampai CRUD
 
 Contoh ini memakai proyek baru dan database development kosong. Jika
 `.env` belum tersedia, ikuti [setup konfigurasi](#menjalankan-aplikasi).
@@ -181,6 +199,45 @@ go run . set-role kamu@example.com admin
 go test ./...
 go run .
 ```
+
+<!-- api:rest -->
+### REST
+
+Biarkan server berjalan dan buka PowerShell kedua. Contoh ini memakai akun
+admin yang dibuat di atas. Gunakan kredensial development di localhost.
+
+```powershell
+$api = 'http://localhost:8000/api/v1'
+$cred = Get-Credential -UserName 'kamu@example.com' -Message 'Login lokal'
+$body = @{ email = $cred.UserName; password = $cred.GetNetworkCredential().Password } | ConvertTo-Json
+$tokens = Invoke-RestMethod -Method Post -Uri "$api/auth/login" -ContentType 'application/json' -Body $body
+$headers = @{ Authorization = "Bearer $($tokens.access_token)" }
+Invoke-RestMethod "$api/auth/me" -Headers $headers
+$item = Invoke-RestMethod -Method Post -Uri "$api/products" -Headers $headers -ContentType 'application/json' -Body '{"name":"Kopi"}'
+Invoke-RestMethod "$api/products/$($item.id)" -Headers $headers
+Invoke-RestMethod "$api/products?search=Kopi&page=1&limit=10" -Headers $headers
+Invoke-RestMethod -Method Put -Uri "$api/products/$($item.id)" -Headers $headers -ContentType 'application/json' -Body '{"name":"Kopi susu"}'
+Invoke-RestMethod -Method Delete -Uri "$api/products/$($item.id)" -Headers $headers
+```
+
+Daftar mendukung `page`, `limit` (1–100), `search`, `sort_by` dan `sort_order`
+(`ASC` atau `DESC`). Respons memuat `data`, `current_page`, `limit`,
+`total_data` dan `total_page`. GET memerlukan token dan operasi tulis
+memerlukan role `admin`. POST dan PUT menerima JSON hingga 16 KiB.
+
+Untuk memperbarui sesi, simpan pasangan token baru. Memakai ulang refresh
+token lama akan mencabut sesi. Perintah terakhir mengakhiri sesi.
+
+```powershell
+$refresh = @{ refresh_token = $tokens.refresh_token } | ConvertTo-Json
+$tokens = Invoke-RestMethod -Method Post -Uri "$api/auth/refresh" -ContentType 'application/json' -Body $refresh
+$headers = @{ Authorization = "Bearer $($tokens.access_token)" }
+Invoke-RestMethod -Method Post -Uri "$api/auth/logout" -Headers $headers -ContentType 'application/json' -Body '{}'
+```
+<!-- api:end -->
+
+<!-- api:graphql -->
+### GraphQL
 
 Biarkan terminal terakhir berjalan. Buka [Playground](http://localhost:8000/)
 dan ikuti [langkah login](#login). Tempel access token di **HTTP HEADERS**
@@ -212,15 +269,69 @@ mutation { updateProduct(id: 2, input: {name: "Kopi susu"}) { id name } }
 mutation { deleteProduct(id: 2) }
 ```
 
+<!-- api:end -->
+
 ## Generator modul
 
 Nama modul memakai huruf kecil snake_case, misalnya `order_item`.
 Setiap modul baru memiliki schema PostgreSQL sendiri dengan pola
 `<modul>.mod_<modul>`. Nama `public`, `information_schema` dan semua nama
 berawalan `pg_` tidak boleh dipakai.
-Generator membuat model, repository, service, resolver, schema, input,
-type definition, seed contoh dan migrasi up/down. Ia juga mendaftarkan
-modul di kedua root schema dan seeder. Migrasi ditemukan otomatis. Pertahankan komentar
+Generator membuat satu model, repository, service, seed contoh dan migrasi
+up/down per modul. Registrasi mengikuti file API yang tersedia di proyek.
+<!-- api:graphql -->
+Generator GraphQL menambahkan resolver, schema, input dan type definition
+serta mendaftarkannya di root query dan mutation.
+<!-- api:end -->
+<!-- api:rest -->
+### Struktur dan hak akses REST
+
+Untuk proyek REST dan hybrid, jalankan `go run . generate module product`
+dari folder proyek. Generator membuat empat file dan mendaftarkan lima
+endpoint di `app/rest/routes/root-routes.go`.
+
+| File di `app/rest/` | Tanggung jawab |
+| --- | --- |
+| `request/product/product.go` | Mendefinisikan field JSON yang boleh dikirim klien |
+| `response/product/product.go` | Memilih field model yang dikembalikan ke klien |
+| `handler/product/product.go` | Membaca input, memanggil service dan menyusun respons |
+| `routes/product/product.go` | Menghubungkan repository, service, handler dan status HTTP |
+| `routes/root-routes.go` | Menentukan metode HTTP, path dan hak akses setiap endpoint |
+
+Modul `auth` dan contoh opsional `testing` mengikuti pola folder yang sama.
+Semua route di bawah memakai prefix `/api/v1`. Generator menambahkan huruf
+`s` ke nama modul untuk path awal. Ubah path langsung di root jika perlu.
+
+```go
+productAPI := productRoutes.New(db)
+v1.GET("/products", access.Auth(productAPI.List))
+v1.GET("/products/:id", access.Auth(productAPI.Get))
+v1.POST("/products", access.Role("admin", productAPI.Create))
+v1.PUT("/products/:id", access.Role("admin", productAPI.Update))
+v1.DELETE("/products/:id", access.Role("admin", productAPI.Delete))
+```
+
+- `access.Public(...)` mengizinkan akses tanpa Bearer token. Login dan refresh
+  tetap memeriksa kredensial atau refresh token melalui service.
+- `access.Auth(...)` mewajibkan access token yang valid.
+- `access.Role("admin", ...)` juga mewajibkan role yang sama persis.
+
+Untuk membuka daftar produk ke publik, ganti **hanya** pembungkus
+`access.Auth(productAPI.List)` dengan `access.Public(productAPI.List)`.
+Untuk membatasi pembaruan ke editor, ganti `"admin"` menjadi `"editor"`
+pada baris PUT. Jalankan ulang aplikasi setelah mengubah kode. Middleware
+tetap menerapkan batas request, ukuran body, dan timeout. Pada proyek
+hybrid, atur izin GraphQL secara terpisah di root query dan mutation.
+Pertahankan komentar `// generate:imports` dan `// generate:routes`
+agar generator dapat menambahkan modul berikutnya.
+<!-- api:end -->
+<!-- api:hybrid -->
+Dalam mode hybrid, kedua API memakai service dan tabel yang sama. Access token
+berlaku di kedua API. Login, rotasi, logout dan batas request berbagi sesi
+dan penghitung di proses yang sama.
+<!-- api:end -->
+
+Migrasi ditemukan otomatis. Pertahankan komentar
 `// generate:...` saat mengedit file tersebut. File modul lama tidak ditimpa.
 
 Generator modul tidak membuka database. **Air yang sedang berjalan dapat langsung
@@ -233,8 +344,10 @@ lain di schema, `RESTRICT` membuat transaksi rollback gagal tanpa menghapusnya.
 
 Untuk menambah field setelah generate, ubah model di `app/database/models/product`,
 jalankan [model-first](#model-first-untuk-artikel-multibahasa), lalu sesuaikan
-input, type definition, resolver, service, dan repository untuk field tersebut.
-Perubahan model tidak otomatis menambah akses API. Helper `app/graphql/pagination`
+service, repository serta input dan output API untuk field tersebut.
+Perubahan model tidak otomatis menambah akses API.
+<!-- api:graphql -->
+Helper `app/graphql/pagination`
 menyediakan argumen, pembacaan parameter, tipe halaman dan perhitungan total.
 Kolom sortir tambahan harus terdaftar eksplisit melalui `q.Validate("nama_kolom")`
 di service. Gunakan nama kolom tetap dari kode.
@@ -243,6 +356,8 @@ Pada modul hasil generator, query memerlukan login dan mutation memerlukan role 
 `root-query.go` dan `root-mutation.go` untuk mengganti hak akses. Format
 awal modul memiliki ID dan nama. Sesuaikan template di `app/generator/templates`
 untuk kebutuhan domain lain.
+
+<!-- api:end -->
 
 ## CI dan template CD
 
@@ -440,7 +555,7 @@ go run . migrate status
 ```
 
 Setiap artikel dapat memiliki satu baris per bahasa. Bahasa baru cukup ditambahkan
-sebagai data. Tabel tambahan tidak otomatis membuka operasi GraphQL baru.
+sebagai data. Tabel tambahan tidak otomatis membuka operasi API baru.
 
 Tanpa argumen modul, `go run . migrate diff` memeriksa semua modul. Jalankan
 dari checkout tepercaya dengan Go terpasang. Perintah mengompilasi program
@@ -524,6 +639,7 @@ docker compose -f compose.test.yaml up --build --exit-code-from tests --attach t
 docker compose -f compose.test.yaml down
 ```
 
+<!-- api:graphql -->
 ## Login
 
 Buka http://localhost:8000/ dalam mode development. Kosongkan HTTP HEADERS
@@ -717,6 +833,8 @@ respons HTTP 401 saat login gagal:
 Daftarkan error yang aman untuk klien di `app/exception/errors.go`. API
 mengembalikan error pertama. Detail error internal tidak dikirim ke klien.
 
+<!-- api:end -->
+
 ## Konfigurasi
 
 Pengaturan dibaca sekali saat startup melalui `app/config`. Variabel proses
@@ -730,7 +848,7 @@ didahulukan dari `.env`. Nilai opsional berikut berlaku jika tidak diatur.
 | SESSION_CLEANUP_INTERVAL | 24h | Jeda antarjadwal pembersihan sejak server dimulai |
 | SESSION_RETENTION | 168h | Lama menyimpan sesi setelah kedaluwarsa atau dicabut |
 | SESSION_CLEANUP_BATCH_SIZE | 1000 | Maksimum sesi per transaksi (1–10000) |
-| QUERY_TIMEOUT | 5s | Batas waktu context GraphQL dan database |
+| QUERY_TIMEOUT | 5s | Batas waktu context API dan database |
 | API_RATE_LIMIT | 120 | Request per menit per IP |
 | LOGIN_RATE_LIMIT | 5 | Percobaan login per menit per IP |
 | DB_SSLMODE | disable | Mode TLS PostgreSQL untuk lingkungan lokal |
@@ -740,7 +858,7 @@ Gunakan durasi Go dalam kelipatan detik, misalnya `30s`, `15m`, atau `24h`.
 ACCESS_TOKEN_TTL tidak boleh melebihi SESSION_TTL. Setelah mengubah .env,
 jalankan `docker compose up -d app` atau mulai ulang proses Go lokal.
 
-- `APP_ENV=development` mengaktifkan Playground, introspeksi terautentikasi, dan seeder contoh.
+- `APP_ENV=development` mengaktifkan seeder contoh. Pada mode GraphQL dan hybrid, Playground dan introspeksi terautentikasi juga aktif.
 - `APP_ENV=production` menonaktifkan ketiganya. Ini juga mode default jika APP_ENV kosong.
 - Batas per IP dihitung per proses, termasuk login berhasil. Klien di balik proxy dapat berbagi kuota.
 - Body JSON dibatasi 16 KiB. Kirim POST ke `/`. Satu request hanya boleh berisi satu operasi dengan satu field utama.
@@ -783,10 +901,12 @@ docker compose logs app | grep session_cleanup
 
 ## Catatan skala ke multi-replica / microservice
 
-Konfigurasi default repo ini siap dipakai sebagai single-instance (*modular monolith* full GraphQL). Saat nanti menjalankan beberapa replika atau memecah modul menjadi *subgraph* microservice tersendiri, tinjau hal berikut:
+Saat menjalankan beberapa replika, tinjau hal berikut.
 
-- **Rate limiter & trusted proxy (`app/context/middleware.go`, `app/app.go`)**: Pembatasan `limits` saat ini disimpan di memori per proses, dan `SetTrustedProxies(nil)` membaca `r.RemoteAddr` langsung. Pada multi-replica, pindahkan rate limiting ke GraphQL Gateway/reverse proxy atau Redis, lalu sesuaikan `SetTrustedProxies` agar IP klien asli tetap terbaca.
+- **Rate limiter dan trusted proxy** di `app/context/guard.go` dan `app/app.go` memakai penghitung per proses dan IP dari `r.RemoteAddr`. Jika ada beberapa replika, gunakan pembatas terpusat dan sesuaikan `SetTrustedProxies` dengan proxy tepercaya.
+<!-- api:graphql -->
 - **Aturan fragment & root field GraphQL (`app/context/middleware.go`)**: Parser saat ini hanya mengizinkan satu operasi dengan satu field utama dan menolak `FragmentDefinition` di luar mode `development`. Jika nanti service berada di belakang GraphQL Router/Federation yang mengirim fragment, longgarkan aturan tersebut khusus untuk traffic internal dari gateway.
+<!-- api:end -->
 - **Pemisahan Auth Service & kunci JWT**: Gunakan satu Auth Service untuk mengelola login, rotasi refresh token, dan schema `auth`. Service domain lain cukup memverifikasi token — pertimbangkan beralih dari `JWT_SECRET` simetris ke asymmetric key (RS256/EdDSA) agar service lain cukup memegang *public key*.
 - **Isolasi schema & pool PostgreSQL (`app/utils/database.go`, `app/database/migration/migration.go`)**: Hindari `JOIN` SQL lintas schema antar modul agar tiap modul mudah dipisahkan. Migrasi sudah terlindungi `pg_advisory_xact_lock`, tetapi di produksi tetap jalankan `migrate up` sebagai langkah deploy terpisah sebelum replika baru naik. Saat jumlah replika bertambah, atur `SetMaxOpenConns` pada connection pool agar tidak melebihi batas `max_connections` PostgreSQL.
 - **Header `X-Request-ID` (`app/logger/logger.go`)**: Logger sudah aman untuk kedua mode (meneruskan tepat satu header `X-Request-ID` yang valid berukuran 1–64 karakter `[a-zA-Z0-9_-]`, dan membuat ID acak baru jika tidak ada atau tidak valid). Di belakang reverse proxy/gateway, pastikan header `X-Request-ID` dari internet publik selalu ditimpa dengan ID baru di pintu depan.

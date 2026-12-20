@@ -4,13 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
-	"mime"
-	"net"
 	"net/http"
-	"strings"
-	"sync"
-	"time"
 
 	"github.com/graphql-go/graphql"
 	"github.com/graphql-go/graphql/language/ast"
@@ -24,27 +18,6 @@ import (
 type resolverKey int
 
 const AuthResolverKey resolverKey = 1
-
-type limits struct {
-	mu     sync.Mutex
-	reset  time.Time
-	counts map[string]int
-}
-
-func (l *limits) allow(key string, max int) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	now := time.Now()
-	if !now.Before(l.reset) {
-		l.reset = now.Add(time.Minute)
-		l.counts = make(map[string]int)
-	}
-	if l.counts[key] >= max || (len(l.counts) >= 8192 && l.counts[key] == 0) {
-		return false
-	}
-	l.counts[key]++
-	return true
-}
 
 // Playground uses fragments for schema discovery. Keep them out of data queries.
 func operation(query string, development bool, policies Policies) (operationKey, rule, bool) {
@@ -102,34 +75,15 @@ func validSelection(set *ast.SelectionSet, depth int) bool {
 }
 
 func GraphQL(schema graphql.Schema, policies Policies, prepareCtx func(context.Context) context.Context, authResolver *auth.Resolver, sessions *authService.Service, cfg config.API) http.Handler {
-	var limit limits
-	slots := make(chan struct{}, 4)
+	return NewGuard(sessions, cfg).GraphQL(schema, policies, prepareCtx, authResolver)
+}
+
+func (g *Guard) GraphQL(schema graphql.Schema, policies Policies, prepareCtx func(context.Context) context.Context, authResolver *auth.Resolver) http.Handler {
+	cfg := g.cfg
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-		if !limit.allow("api:"+ip, cfg.RequestLimit) {
-			exception.Write(w, exception.ErrRate)
-			return
-		}
-		if r.URL.RawQuery != "" {
-			exception.Write(w, exception.ErrValidation)
-			return
-		}
-		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if err != nil || media != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
-			exception.Write(w, exception.ErrMedia)
-			return
-		}
-		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
-		body, err := io.ReadAll(r.Body)
+		body, err := g.Begin(w, r, false, true)
 		if err != nil {
-			var oversized *http.MaxBytesError
-			if errors.As(err, &oversized) {
-				exception.Write(w, exception.ErrSize)
-			} else {
-				exception.Write(w, exception.ErrJSON)
-			}
+			exception.Write(w, err)
 			return
 		}
 		var req struct {
@@ -149,32 +103,17 @@ func GraphQL(schema graphql.Schema, policies Policies, prepareCtx func(context.C
 			return
 		}
 		if key.kind == "mutation" && key.name == "login" {
-			if !limit.allow("login:"+ip, cfg.LoginLimit) {
-				exception.Write(w, exception.ErrRate)
-				return
-			}
-			select {
-			case slots <- struct{}{}:
-				defer func() { <-slots }()
-			default:
-				exception.Write(w, exception.ErrRate)
-				return
-			}
-		}
-		if !policy.public {
-			scheme, raw, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-			if len(r.Header.Values("Authorization")) != 1 || !ok || !strings.EqualFold(scheme, "Bearer") {
-				exception.Write(w, exception.ErrUnauthorized)
-				return
-			}
-			ctx, err = sessions.Authenticate(ctx, raw)
+			release, err := g.LoginSlot(r)
 			if err != nil {
 				exception.Write(w, err)
 				return
 			}
-			user, ok := authService.CurrentUser(ctx)
-			if !ok || (policy.role != "" && user.Role != policy.role) {
-				exception.Write(w, exception.ErrForbidden)
+			defer release()
+		}
+		if !policy.public {
+			ctx, err = g.Authorize(ctx, r, policy.role)
+			if err != nil {
+				exception.Write(w, err)
 				return
 			}
 		}

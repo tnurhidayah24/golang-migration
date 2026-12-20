@@ -1,0 +1,10 @@
+package {{name}}
+import model "{{base}}/app/database/models/{{name}}"
+
+type Item struct{
+ ID int `json:"id"`
+ Name string `json:"name"`
+}
+func FromModel(row *model.{{Title}})Item{
+ return Item{ID:row.ID,Name:row.Name}
+}

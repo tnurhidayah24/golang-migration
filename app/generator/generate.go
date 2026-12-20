@@ -26,6 +26,30 @@ type change struct {
 	before, after []byte
 }
 
+const restRoot = "app/rest/routes/root-routes.go"
+
+func transports(root string) (graphql, rest bool, err error) {
+	for path, enabled := range map[string]*bool{"app/graphql/schema/root-schema.go": &graphql, restRoot: &rest} {
+		if _, err := os.Stat(filepath.Join(root, path)); err == nil {
+			*enabled = true
+		} else if !os.IsNotExist(err) {
+			return false, false, err
+		}
+	}
+	// The starter itself serves GraphQL. REST sources are bundled for new projects.
+	if graphql && rest {
+		if _, e := os.Stat(filepath.Join(root, "app/generator/project.go")); e == nil {
+			rest = false
+		} else if !os.IsNotExist(e) {
+			return false, false, e
+		}
+	}
+	if !graphql && !rest {
+		return false, false, errors.New("missing API registry")
+	}
+	return graphql, rest, nil
+}
+
 func Generate(root, name string, dry bool, out io.Writer) error {
 	if len(name) > 40 || !regexp.MustCompile("^[a-z][a-z0-9]*(_[a-z][a-z0-9]*)*$").MatchString(name) || !filepath.IsLocal(name) || token.Lookup(name).IsKeyword() {
 		return errors.New("use a lowercase snake_case module name, up to 40 characters")
@@ -80,7 +104,19 @@ func Generate(root, name string, dry bool, out io.Writer) error {
 		"up":       prefix + ".up.sql",
 		"down":     prefix + ".down.sql",
 	}
+	graphql, rest, err := transports(root)
+	if err != nil {
+		return err
+	}
+	if rest {
+		for _, layer := range []string{"handler", "request", "response", "routes"} {
+			files["rest_"+layer] = "rest/" + layer + "/{{name}}/{{name}}.go"
+		}
+	}
 	for key, path := range files {
+		if strings.HasPrefix(path, "graphql/") && !graphql {
+			continue
+		}
 		path = "app/" + render(path)
 		if _, err := os.Lstat(filepath.Join(root, path)); !os.IsNotExist(err) {
 			return fmt.Errorf("refusing to overwrite %s", path)
@@ -106,12 +142,31 @@ func Generate(root, name string, dry bool, out io.Writer) error {
  "update{{Title}}":middleware.Role("admin",features.{{Title}}.Update()),
  "delete{{Title}}":middleware.Role("admin",features.{{Title}}.Delete()),`},
 	}
+	if rest {
+		edits[restRoot] = map[string]string{
+			"imports": `{{name}}Routes "{{base}}/app/rest/routes/{{name}}"`,
+			"routes": `
+ {{name}}API := {{name}}Routes.New(db)
+ v1.GET("/{{name}}s", access.Auth({{name}}API.List))
+ v1.GET("/{{name}}s/:id", access.Auth({{name}}API.Get))
+ v1.POST("/{{name}}s", access.Role("admin", {{name}}API.Create))
+ v1.PUT("/{{name}}s/:id", access.Role("admin", {{name}}API.Update))
+ v1.DELETE("/{{name}}s/:id", access.Role("admin", {{name}}API.Delete))
+ `,
+		}
+	}
 	for path, markers := range edits {
+		if strings.HasPrefix(path, "app/graphql/") && !graphql {
+			continue
+		}
 		old, err := os.ReadFile(filepath.Join(root, path))
 		if err != nil {
 			return err
 		}
 		text := string(old)
+		if path == restRoot && (strings.Contains(text, name+"API :=") || strings.Contains(text, `"/`+name+`s"`)) {
+			return fmt.Errorf("REST module %s already registered", name)
+		}
 		if path == "app/graphql/schema/root-schema.go" && strings.Contains(text, title+":") {
 			return fmt.Errorf("module %s already registered", title)
 		}

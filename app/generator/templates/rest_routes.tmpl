@@ -1,0 +1,22 @@
+package {{name}}
+import(
+ "gorm.io/gorm"
+
+ repo "{{base}}/app/database/repo/{{name}}"
+ "{{base}}/app/rest/handler"
+ feature "{{base}}/app/rest/handler/{{name}}"
+ service "{{base}}/app/service/{{name}}"
+)
+
+type Routes struct{List,Get,Create,Update,Delete handler.Endpoint}
+
+func New(db *gorm.DB)Routes{
+ h:=feature.Handler{Service:service.New(repo.New(db))}
+ return Routes{
+ List:handler.Endpoint{Status:200,Handle:h.List,AllowQuery:true},
+ Get:handler.Endpoint{Status:200,Handle:h.Get},
+ Create:handler.Endpoint{Status:201,Handle:h.Create},
+ Update:handler.Endpoint{Status:200,Handle:h.Update},
+ Delete:handler.Endpoint{Status:200,Handle:h.Delete},
+ }
+}

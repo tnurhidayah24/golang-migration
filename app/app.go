@@ -20,15 +20,20 @@ import (
 	authRepo "github.com/tnurhidayah24/golang-migration/app/database/repo/auth"
 	"github.com/tnurhidayah24/golang-migration/app/database/seeder"
 	"github.com/tnurhidayah24/golang-migration/app/exception"
+	// starter:graphql
 	auth "github.com/tnurhidayah24/golang-migration/app/graphql/resolver/auth"
 	"github.com/tnurhidayah24/golang-migration/app/graphql/schema"
+	// starter:api-end
+	// starter:rest-line "github.com/tnurhidayah24/golang-migration/app/rest/routes"
 	"github.com/tnurhidayah24/golang-migration/app/jobs"
 	"github.com/tnurhidayah24/golang-migration/app/logger"
 	authService "github.com/tnurhidayah24/golang-migration/app/service/auth"
 	"github.com/tnurhidayah24/golang-migration/app/utils"
 
 	"github.com/gin-gonic/gin"
+	// starter:graphql
 	"github.com/graphql-go/handler"
+	// starter:api-end
 )
 
 type App struct {
@@ -67,11 +72,14 @@ func New(cfg config.Config) (*App, error) {
 		}
 	}
 	sessions := authService.New(authRepo.New(db), cfg.Auth)
+	guard := context.NewGuard(sessions, cfg.API)
+	// starter:graphql
 	gqlSchema, policies, prepareCtx, err := schema.InitGraphQLSchema(db)
 	if err != nil {
 		return nil, fmt.Errorf("GraphQL schema: %w", err)
 	}
-	api := context.GraphQL(gqlSchema, policies, prepareCtx, auth.New(sessions), sessions, cfg.API)
+	api := guard.GraphQL(gqlSchema, policies, prepareCtx, auth.New(sessions))
+	// starter:api-end
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	router.SetTrustedProxies(nil)
@@ -86,6 +94,8 @@ func New(cfg config.Config) (*App, error) {
 		}
 		c.JSON(200, gin.H{"status": "ready"})
 	})
+	// starter:rest-line routes.Register(router, db, sessions, guard, cfg.API)
+	// starter:graphql
 	router.POST("/", gin.WrapH(api))
 	if cfg.API.Development {
 		playground := handler.New(&handler.Config{Schema: &gqlSchema, Playground: true})
@@ -102,6 +112,7 @@ func New(cfg config.Config) (*App, error) {
 			playground.ServeHTTP(c.Writer, c.Request)
 		})
 	}
+	// starter:api-end
 	server := &http.Server{
 		Addr:              cfg.API.Address,
 		Handler:           router,

@@ -55,12 +55,13 @@ func bundledProject(args []string, out io.Writer) error {
 func newProject(root fs.FS, parent string, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("new", flag.ContinueOnError)
 	flags.SetOutput(out)
+	api := flags.String("api", "graphql", "API mode: graphql, rest or hybrid")
 	include := flags.Bool("with-testing", false, "include the testing example and reference data")
 	dry := flags.Bool("dry-run", false, "validate without writing files")
 	dir := flags.String("dir", "", "override the destination directory")
 	github := flags.String("github", "", "GitHub account or organization")
 	custom := flags.String("module", "", "explicit Go module path")
-	const usage = "Usage: gostarter new NAME [--github OWNER | --module PATH] [--with-testing] [--dry-run] [--dir PATH]"
+	const usage = "Usage: gostarter new NAME [--api graphql|rest|hybrid] [--github OWNER | --module PATH] [--with-testing] [--dry-run] [--dir PATH]"
 	flags.Usage = func() {
 		fmt.Fprintln(out, usage)
 		flags.PrintDefaults()
@@ -77,6 +78,9 @@ func newProject(root fs.FS, parent string, args []string, out io.Writer) error {
 	}
 	if flags.NArg() != 1 {
 		return errors.New(usage)
+	}
+	if *api != "graphql" && *api != "rest" && *api != "hybrid" {
+		return errors.New("--api must be graphql, rest or hybrid")
 	}
 	name := flags.Arg(0)
 	if !projectName.MatchString(name) || !filepath.IsLocal(name) {
@@ -109,10 +113,10 @@ func newProject(root fs.FS, parent string, args []string, out io.Writer) error {
 		return errors.New("run new from the starter repository root")
 	}
 	old := fields[1]
-	if err := createProject(root, old, module, dest, *include, *dry); err != nil {
+	if err := createProject(root, old, module, dest, *api, *include, *dry); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "Project %s -> %s (testing=%t, dry-run=%t)\n", module, dest, *include, *dry)
+	fmt.Fprintf(out, "Project %s -> %s (api=%s, testing=%t, dry-run=%t)\n", module, dest, *api, *include, *dry)
 	return nil
 }
 
@@ -120,7 +124,7 @@ var projectName = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_-]*$")
 var githubOwner = regexp.MustCompile("^[a-zA-Z0-9]([a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$")
 var modulePath = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_.-]*(/[a-zA-Z0-9][a-zA-Z0-9_.-]*)*$")
 
-func createProject(root fs.FS, old, module, dest string, example, dry bool) error {
+func createProject(root fs.FS, old, module, dest, api string, example, dry bool) error {
 	if !modulePath.MatchString(module) || strings.Contains(module, "..") || strings.Contains(module, "./") || strings.HasSuffix(module, ".") {
 		return fmt.Errorf("invalid Go module path %q", module)
 	}
@@ -134,19 +138,24 @@ func createProject(root fs.FS, old, module, dest string, example, dry bool) erro
 	}
 	output := make(map[string][]byte, len(paths))
 	for _, p := range paths {
-		if !example && isExample(p) {
+		if !includeFile(p, api) || (!example && isExample(p)) {
 			continue
 		}
 		data, err := fs.ReadFile(root, p)
 		if err != nil {
 			return err
 		}
+		if api == "rest" && (p == "go.mod" || p == "go.sum") {
+			lines := strings.Split(string(data), "\n")
+			lines = slices.DeleteFunc(lines, func(line string) bool { return strings.HasPrefix(strings.TrimSpace(line), "github.com/graphql-go/") })
+			data = []byte(strings.Join(lines, "\n"))
+		}
 		switch {
 		case p == "go.mod":
 			data = []byte(strings.Replace(string(data), "module "+old, "module "+module, 1))
 		case strings.HasSuffix(p, ".go") || p == "README.md":
 			text := strings.ReplaceAll(string(data), old+"/", module+"/")
-			text, err = render(text, example)
+			text, err = render(text, example, api)
 			if err != nil {
 				return fmt.Errorf("%s: %w", p, err)
 			}
@@ -237,7 +246,8 @@ func isExample(p string) bool {
 		return true
 	}
 	for _, dir := range []string{"app/database/models/references/", "app/database/models/testing/", "app/database/repo/testing/",
-		"app/graphql/dataloader/", "app/graphql/resolver/testing/", "app/graphql/schema/testing/", "app/graphql/type-def/testing/", "app/service/testing/"} {
+		"app/graphql/dataloader/", "app/graphql/resolver/testing/", "app/graphql/schema/testing/", "app/graphql/type-def/testing/", "app/service/testing/",
+		"app/rest/handler/testing/", "app/rest/request/testing/", "app/rest/response/testing/", "app/rest/routes/testing/"} {
 		if strings.HasPrefix(p, dir) {
 			return true
 		}
@@ -246,12 +256,53 @@ func isExample(p string) bool {
 		strings.HasPrefix(p, "app/database/migration/modules/testing/2020010100000")
 }
 
-func render(text string, example bool) (string, error) {
+func includeFile(p, api string) bool {
+	if api == "graphql" {
+		return p != "app/rest_flow_test.go" && !strings.HasPrefix(p, "app/rest/") && !strings.HasPrefix(p, "app/generator/templates/rest_")
+	}
+	if api == "rest" {
+		if strings.HasPrefix(p, "app/graphql/") {
+			return false
+		}
+		switch p {
+		case "app/context/access.go", "app/context/middleware.go", "app/context/middleware_test.go", "app/exception/graphql.go",
+			"app/generator/templates/input.tmpl", "app/generator/templates/resolver.tmpl", "app/generator/templates/schema.tmpl", "app/generator/templates/types.tmpl":
+			return false
+		}
+	}
+	return true
+}
+
+func render(text string, example bool, api string) (string, error) {
 	lines := strings.Split(text, "\n")
 	keep := lines[:0]
 	skip, inside := false, false
+	skipAPI := false
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
+		switch trimmed {
+		case "// starter:graphql", "<!-- api:graphql -->":
+			skipAPI = api == "rest"
+			continue
+		case "<!-- api:hybrid -->":
+			skipAPI = api != "hybrid"
+			continue
+		case "<!-- api:rest -->":
+			skipAPI = api == "graphql"
+			continue
+		case "// starter:api-end", "<!-- api:end -->":
+			skipAPI = false
+			continue
+		}
+		if skipAPI {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "// starter:rest-line ") {
+			if api == "graphql" {
+				continue
+			}
+			line = strings.TrimPrefix(trimmed, "// starter:rest-line ")
+		}
 		switch trimmed {
 		case "// starter:source", "// starter:begin", "<!-- starter:begin -->", "<!-- starter:source -->":
 			if inside {
