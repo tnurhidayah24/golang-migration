@@ -65,9 +65,9 @@ jobs:
       - name: Test generated CRUD in a temporary copy
         run: |
           project=$(mktemp -d)
-          if [ -d cmd/starter ]; then
+          if [ -f app/generator/project.go ]; then
             project="$project/shop"
-            go run ./cmd/starter example.com/team/shop "$project"
+            go run . new shop --dir "$project"
           else
             cp -R app main.go go.mod go.sum compose.test.yaml Dockerfile .dockerignore "$project/"
           fi

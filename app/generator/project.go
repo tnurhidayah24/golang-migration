@@ -1,5 +1,4 @@
-// Command starter creates an independent project in a new directory.
-package main
+package generator
 
 import (
 	"crypto/rand"
@@ -8,34 +7,66 @@ import (
 	"flag"
 	"fmt"
 	"go/format"
+	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 )
 
-func main() {
-	include := flag.Bool("with-testing", false, "include the testing example and reference data")
-	dry := flag.Bool("dry-run", false, "validate without writing files")
-	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "Usage: go run ./cmd/starter [--with-testing] [--dry-run] MODULE DESTINATION")
+// NewProject scaffolds a sibling directory using the starter's Go module prefix.
+func NewProject(args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("new", flag.ContinueOnError)
+	flags.SetOutput(out)
+	include := flags.Bool("with-testing", false, "include the testing example and reference data")
+	dry := flags.Bool("dry-run", false, "validate without writing files")
+	dir := flags.String("dir", "", "override the destination directory")
+	flags.Usage = func() { fmt.Fprintln(out, "Usage: go run . new NAME [--with-testing] [--dry-run] [--dir PATH]") }
+	// Allow flags before or after the project name.
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		args = slices.Concat(args[1:], args[:1])
 	}
-	flag.Parse()
-	if flag.NArg() != 2 {
-		flag.Usage()
-		os.Exit(2)
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
 	}
-	if err := createProject(".", flag.Arg(0), flag.Arg(1), *include, *dry); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	if flags.NArg() != 1 {
+		return errors.New("usage: go run . new NAME [--with-testing] [--dry-run] [--dir PATH]")
 	}
-	fmt.Printf("Project %s -> %s (testing=%t, dry-run=%t)\n", flag.Arg(0), flag.Arg(1), *include, *dry)
+	name := flags.Arg(0)
+	if !projectName.MatchString(name) || !filepath.IsLocal(name) {
+		return fmt.Errorf("invalid project name %q: use letters, digits, hyphens or underscores", name)
+	}
+	dest := *dir
+	if dest == "" {
+		dest = filepath.Join("..", name)
+	}
+	mod, err := os.ReadFile("go.mod")
+	if err != nil {
+		return err
+	}
+	fields := strings.Fields(string(mod))
+	if len(fields) < 2 || fields[0] != "module" {
+		return errors.New("run new from the starter repository root")
+	}
+	old := fields[1]
+	module := path.Join(path.Dir(old), name)
+	if err := createProject(old, module, dest, *include, *dry); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Project %s -> %s (testing=%t, dry-run=%t)\n", module, dest, *include, *dry)
+	return nil
 }
 
+var projectName = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_-]*$")
 var modulePath = regexp.MustCompile("^[a-zA-Z0-9][a-zA-Z0-9_.-]*(/[a-zA-Z0-9][a-zA-Z0-9_.-]*)*$")
 
-func createProject(src, module, dest string, example, dry bool) error {
+func createProject(old, module, dest string, example, dry bool) error {
 	if !modulePath.MatchString(module) || strings.Contains(module, "..") || strings.Contains(module, "./") || strings.HasSuffix(module, ".") {
 		return fmt.Errorf("invalid Go module path %q", module)
 	}
@@ -43,29 +74,20 @@ func createProject(src, module, dest string, example, dry bool) error {
 	if _, err := os.Lstat(dest); !os.IsNotExist(err) {
 		return fmt.Errorf("destination must be a new directory: %s", dest)
 	}
-	root := os.DirFS(src)
-	mod, err := fs.ReadFile(root, "go.mod")
-	if err != nil {
-		return err
-	}
-	fields := strings.Fields(string(mod))
-	if len(fields) < 2 || fields[0] != "module" {
-		return errors.New("run starter from the repository root")
-	}
-	old := fields[1]
+	root := os.DirFS(".")
 	paths := []string{
 		"go.mod", "go.sum", "main.go", "README.md", "Dockerfile", ".air.toml",
 		".gitignore", ".dockerignore", ".env.example", "compose.yaml", "compose.dev.yaml",
 		"compose.test.yaml", ".github/workflows/ci.yml", ".github/templates/cd.yml.disabled",
 	}
-	err = fs.WalkDir(root, "app", func(p string, d fs.DirEntry, err error) error {
+	err := fs.WalkDir(root, "app", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if d.IsDir() {
 			return nil
 		}
-		if !example && isExample(p) {
+		if p == "app/generator/project.go" || (!example && isExample(p)) {
 			return nil
 		}
 		switch filepath.Ext(p) {
@@ -160,12 +182,12 @@ func render(text string, example bool) (string, error) {
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		switch trimmed {
-		case "// starter:begin", "<!-- starter:begin -->", "<!-- starter:source -->":
+		case "// starter:source", "// starter:begin", "<!-- starter:begin -->", "<!-- starter:source -->":
 			if inside {
 				return "", errors.New("nested starter markers")
 			}
 			inside = true
-			skip = !example || trimmed == "<!-- starter:source -->"
+			skip = !example || strings.Contains(trimmed, "starter:source")
 			continue
 		case "// starter:end", "<!-- starter:end -->":
 			if !inside {

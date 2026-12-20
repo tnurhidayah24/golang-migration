@@ -27,6 +27,11 @@ func main() {
 	}
 }
 func run(args []string) error {
+	// starter:source
+	if len(args) > 0 && args[0] == "new" {
+		return generator.NewProject(args[1:], os.Stdout)
+	}
+	// starter:end
 	if len(args) > 0 && args[0] == "generate" {
 		dry := args[len(args)-1] == "--dry-run"
 		if dry {

@@ -8,24 +8,39 @@ dengan Compose v2. Mulai dari [CRUD GraphQL](#dari-modul-pertama-sampai-crud-gra
 <!-- starter:source -->
 ## Memulai proyek baru
 
-Jalankan dari root starter kit dengan Go terpasang. Sesuaikan path modul Go
-dan folder tujuan. Folder induk harus ada dan folder tujuan harus baru.
+Jalankan dari folder utama starter kit. Baris pertama menampilkan rencana
+tanpa menulis file. Baris kedua membuat proyek.
 
 ```powershell
-go run ./cmd/starter --dry-run github.com/username/toko ../toko
-go run ./cmd/starter github.com/username/toko ../toko
-cd ../toko
+go run . new toko-online --dry-run
+go run . new toko-online
+cd ../toko-online
 ```
 
-Secara default, proyek baru menyertakan auth tanpa contoh `testing`.
-Untuk belajar dari contoh lengkap, gunakan perintah alternatif ini dari
-repo starter sebelum berpindah direktori.
+**Nama akun GitHub tidak terdeteksi otomatis.** Generator membaca path modul
+dari `go.mod` starter dan mengganti bagian terakhir dengan nama proyek.
+Dengan konfigurasi bawaan, siapa pun yang menjalankan perintah di atas akan
+mendapatkan `github.com/tnurhidayah24/toko-online`, termasuk setelah melakukan
+fork jika `go.mod` masih sama. Perintah ini hanya membuat proyek lokal dan
+tidak membuat repositori di GitHub.
 
-```powershell
-go run ./cmd/starter --with-testing github.com/username/latihan ../latihan
-```
+Jika repo tujuan milik akun atau organisasi lain, ikuti
+[panduan mengganti path modul](#mengganti-path-modul-go) di folder proyek baru.
 
-Perintah ini menyesuaikan `go.mod`, import Go dan README, lalu membuat
+### Opsi pembuatan proyek
+
+Secara default, proyek berisi autentikasi tanpa contoh `testing`. Folder
+tujuan dibuat sejajar dengan starter. Folder yang sudah ada tidak ditimpa.
+Awali nama proyek dengan huruf atau angka. Karakter berikutnya boleh berupa
+huruf, angka, `-` atau `_`.
+
+| Perintah dari folder starter | Hasil |
+| --- | --- |
+| `go run . new toko-online --dry-run` | Memeriksa path modul dan lokasi tujuan tanpa membuat file |
+| `go run . new latihan --with-testing` | Menyertakan modul contoh dan data referensi |
+| `go run . new katalog --dir ../proyek/katalog` | Mengatur folder tujuan tanpa mengubah path modul. Folder induk harus sudah ada |
+
+Generator menyesuaikan `go.mod`, import Go dan README, lalu membuat
 `.env` development dengan JWT secret dan password PostgreSQL acak.
 Riwayat Git, `.env` sumber dan perintah inisialisasi tetap di repo starter.
 Gunakan checkout starter bersih karena kode lain yang sudah ditambahkan
@@ -44,11 +59,38 @@ di `.env` proyek baru, misalnya `COMPOSE_PROJECT_NAME=toko_dev_01`.
 Jika proyek sudah berjalan, hapus lebih dulu pendaftaran `view_testing`
 dan `testing_page` di `root-query.go`, wiring dan loader di `root-schema.go`,
 serta pemanggilan seed contoh di `seeder.go`. Daftar file contoh ada di
-`isExample` pada `cmd/starter/main.go`. Sesuaikan tes terkait dan periksa
+`isExample` pada `app/generator/project.go`. Sesuaikan tes terkait dan periksa
 dependensi modul lain sebelum melepas file. **Pertahankan semua migrasi
 yang sudah diterapkan.** Jika tabel juga perlu dihapus, gunakan migrasi
 baru setelah mencadangkan data dan memeriksa foreign key serta view.
 <!-- starter:end -->
+
+## Mengganti path modul Go
+
+Jalankan `go list -m` di folder proyek baru untuk melihat path modul saat ini.
+Jika sudah sesuai, lanjutkan ke [panduan CRUD](#dari-modul-pertama-sampai-crud-graphql).
+Jika berbeda, gunakan path repo tujuan tanpa `https://` atau akhiran `.git`.
+
+| Lokasi repo | Contoh path modul |
+| --- | --- |
+| GitHub pribadi | `github.com/johndoe/toko-online` |
+| GitLab organisasi | `gitlab.com/perusahaan/toko-online` |
+| Server Git internal | `git.example.com/tim/toko-online` |
+
+1. Buka **hanya folder proyek baru** di VS Code. Tekan **Ctrl+Shift+H**
+   dan matikan mode regex (`.*`).
+2. Cari path lengkap dari hasil `go list -m`. Isi kolom pengganti dengan
+   path tujuan. Pada **Files to include**, masukkan `go.mod, **/*.go`.
+3. Tinjau hasilnya, lalu pilih **Replace All** dan simpan. Pastikan baris
+   `module` di `go.mod` dan semua import internal, termasuk file tes, ikut berubah.
+4. Verifikasi dari terminal proyek baru.
+
+   ```powershell
+   go list -m
+   go test ./...
+   ```
+
+Generator modul berikutnya akan membaca path baru dari `go.mod`.
 
 ## Dari modul pertama sampai CRUD GraphQL
 
@@ -588,7 +630,8 @@ dan `refreshToken` yang ditandai publik.
 Root schema menentukan akses. Resolver menerjemahkan input dan hasil GraphQL.
 Service di `app/service/auth` dan modul lain menjalankan aturan bisnis.
 Repository di `app/database/repo` menangani SQL. Untuk mengambil pengguna aktif,
-impor `github.com/tnurhidayah24/golang-migration/app/service/auth`.
+impor `<path-modul>/app/service/auth`. Gunakan hasil `go list -m` sebagai
+`<path-modul>`.
 
 Gunakan `errors[0].extensions.code` untuk menentukan tindakan frontend. Contoh
 respons HTTP 401 saat login gagal:

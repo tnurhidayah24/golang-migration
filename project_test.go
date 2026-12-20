@@ -11,20 +11,28 @@ import (
 )
 
 func TestStarter(t *testing.T) {
-	src := filepath.Join("..", "..")
+
 	root := t.TempDir()
-	dest := filepath.Join(root, "shop")
-	const module = "example.com/team/shop"
-	if err := createProject(src, module, dest, false, true); err != nil {
+	dest := filepath.Join(root, "toko-online")
+	mod, err := os.ReadFile("go.mod")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := strings.Fields(string(mod))[1]
+	module := original[:strings.LastIndex(original, "/")+1] + "toko-online"
+	if run([]string{"new"}) == nil {
+		t.Fatal("missing name accepted")
+	}
+	if err := run([]string{"new", "--dry-run", "--dir", dest, "toko-online"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(dest); !os.IsNotExist(err) {
 		t.Fatal("dry run created project")
 	}
-	if createProject(src, "bad/module/../escape", dest, false, false) == nil {
+	if run([]string{"new", "bad/module/../escape", "--dir", dest}) == nil {
 		t.Fatal("unsafe module accepted")
 	}
-	if createProject(src, module, root, false, false) == nil {
+	if run([]string{"new", "toko-online", "--dir", root}) == nil {
 		t.Fatal("existing directory accepted")
 	}
 	read := func(dir, path string) string {
@@ -40,7 +48,11 @@ func TestStarter(t *testing.T) {
 		if sample {
 			dest = filepath.Join(root, "with-example")
 		}
-		if err := createProject(src, module, dest, sample, false); err != nil {
+		args := []string{"new", "toko-online", "--dir", dest}
+		if sample {
+			args = append(args, "--with-testing")
+		}
+		if err := run(args); err != nil {
 			t.Fatal(err)
 		}
 		if !strings.HasPrefix(read(dest, "go.mod"), "module "+module+"\n") && !strings.HasPrefix(read(dest, "go.mod"), "module "+module+"\r\n") {
@@ -48,6 +60,9 @@ func TestStarter(t *testing.T) {
 		}
 		if !strings.Contains(read(dest, "main.go"), module+"/app") {
 			t.Fatal("imports not updated")
+		}
+		if _, err := os.Stat(filepath.Join(dest, "app/generator/project.go")); !os.IsNotExist(err) || strings.Contains(read(dest, "main.go"), "generator.NewProject") {
+			t.Fatal("starter CLI leaked into generated application")
 		}
 		env := read(dest, ".env")
 		if env == previous {
