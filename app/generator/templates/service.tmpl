@@ -18,7 +18,7 @@ func(s *Service)Get(ctx context.Context,id int)(*model.{{Title}},error){
  return s.repo.Get(ctx,id)
 }
 func(s *Service)List(ctx context.Context,q validation.List)([]model.{{Title}},int64,error){
- if q.Validate()!=nil || q.Sort=="testing_type_id"{return nil,0,exception.ErrValidation}
+ if err:=q.Validate();err!=nil{return nil,0,err}
  return s.repo.List(ctx,q)
 }
 func(s *Service)Save(ctx context.Context,id int,name string)(*model.{{Title}},error){

@@ -3,6 +3,10 @@ package auth
 import "github.com/graphql-go/graphql"
 
 var RequiredString = graphql.NewNonNull(graphql.String)
+var CurrentUser = graphql.NewObject(graphql.ObjectConfig{Name: "CurrentUser", Fields: graphql.Fields{
+	"id":   {Type: graphql.NewNonNull(graphql.ID)},
+	"role": {Type: RequiredString},
+}})
 var LoginInput = graphql.NewInputObject(graphql.InputObjectConfig{Name: "LoginInput", Fields: graphql.InputObjectConfigFieldMap{
 	"email":    {Type: RequiredString},
 	"password": {Type: RequiredString},

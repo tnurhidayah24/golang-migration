@@ -4,6 +4,7 @@ import (
 	"github.com/graphql-go/graphql"
 	model "github.com/tnurhidayah24/golang-migration/app/database/models/testing"
 	"github.com/tnurhidayah24/golang-migration/app/graphql/dataloader"
+	page "github.com/tnurhidayah24/golang-migration/app/graphql/pagination"
 )
 
 var testingType = graphql.NewObject(graphql.ObjectConfig{Name: "TestingType", Fields: graphql.Fields{
@@ -25,9 +26,8 @@ var Page = graphql.NewObject(graphql.ObjectConfig{Name: "TestingPage", Fields: g
 var sortOrder = graphql.NewEnum(graphql.EnumConfig{Name: "SortOrder", Values: graphql.EnumValueConfigMap{"ASC": {Value: "ASC"}, "DESC": {Value: "DESC"}}})
 
 func ListArgs(limit int) graphql.FieldConfigArgument {
-	return graphql.FieldConfigArgument{
-		"page": {Type: graphql.Int, DefaultValue: 1}, "limit": {Type: graphql.Int, DefaultValue: limit},
-		"sort_by": {Type: graphql.String, DefaultValue: "id"}, "sort_order": {Type: sortOrder, DefaultValue: "ASC"},
-		"search": {Type: graphql.String}, "testing_type_id": {Type: graphql.Int},
-	}
+	args := page.Arguments(limit)
+	args["sort_order"] = &graphql.ArgumentConfig{Type: sortOrder, DefaultValue: "ASC"}
+	args["testing_type_id"] = &graphql.ArgumentConfig{Type: graphql.Int}
+	return args
 }

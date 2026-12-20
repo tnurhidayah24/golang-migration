@@ -11,9 +11,11 @@ func TestEmbeddedPlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// starter:begin
 	if err := verifyMapping(steps, 7); err != nil {
 		t.Fatal(err)
 	}
+	// starter:end
 	for _, s := range steps {
 		if s.version < 10000000000000 || s.up == "" || s.down == "" {
 			t.Fatalf("invalid timestamp migration: %+v", s)

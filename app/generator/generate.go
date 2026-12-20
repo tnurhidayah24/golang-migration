@@ -39,7 +39,7 @@ func Generate(root, name string, dry bool, out io.Writer) error {
 	}
 	title := strings.Join(parts, "")
 	switch title {
-	case "Auth", "Testing", "TestingType", "Pagination", "TestingPage", "Query", "Mutation", "Tokens", "SortOrder", "LoginInput", "LogoutResult", "Reference", "References":
+	case "Auth", "Me", "CurrentUser", "Testing", "TestingType", "Pagination", "TestingPage", "Query", "Mutation", "Tokens", "SortOrder", "LoginInput", "LogoutResult", "Reference", "References":
 		return errors.New("reserved module name")
 	}
 	mod, err := os.ReadFile(filepath.Join(root, "go.mod"))

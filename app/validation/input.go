@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"github.com/tnurhidayah24/golang-migration/app/exception"
 	"net/mail"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -28,14 +29,16 @@ type List struct {
 	Search, Sort, Order string
 }
 
-func (q List) Validate() error {
+func (q List) Validate(extraSortFields ...string) error {
 	if q.Page < 1 || q.Page > 1000000 || q.Limit < 1 || q.Limit > 100 || q.TypeID < 0 || utf8.RuneCountInString(q.Search) > 100 || strings.ContainsRune(q.Search, 0) {
 		return exception.ErrValidation
 	}
 	switch q.Sort {
-	case "id", "name", "created_at", "testing_type_id":
+	case "id", "name", "created_at":
 	default:
-		return exception.ErrValidation
+		if !slices.Contains(extraSortFields, q.Sort) {
+			return exception.ErrValidation
+		}
 	}
 	if q.Order != "ASC" && q.Order != "DESC" {
 		return exception.ErrValidation

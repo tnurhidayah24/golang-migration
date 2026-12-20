@@ -47,24 +47,14 @@ func TestPostgresFlow(t *testing.T) {
 			t.Fatalf("migrate %s: %v", cmd, err)
 		}
 	}
-	execFixture := func(query string) {
-		t.Helper()
-		if err := db.Exec(query).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
-	assertTrue := func(query string) {
-		t.Helper()
-		var ok bool
-		if err := db.Raw(query).Scan(&ok).Error; err != nil || !ok {
-			t.Fatalf("%s: %v", query, err)
-		}
-	}
 	// A fresh installation can roll back each timestamp in reverse dependency order.
 	for range versions {
 		runMigration("down")
 	}
-	assertTrue("SELECT to_regclass('auth.users') IS NULL AND to_regclass('testing.v_testing') IS NULL AND to_regclass('reference.testing_types') IS NULL")
+	var removed bool
+	if err := db.Raw("SELECT to_regclass('auth.users') IS NULL").Scan(&removed).Error; err != nil || !removed {
+		t.Fatalf("auth rollback failed: %v", err)
+	}
 	if err := migration.Run(db, "down", io.Discard); err == nil {
 		t.Fatal("empty rollback accepted")
 	}
@@ -72,38 +62,7 @@ func TestPostgresFlow(t *testing.T) {
 	if err := seeder.Seed(db); err != nil {
 		t.Fatal(err)
 	}
-	// Simulate the previous checksummed history, including any later generated modules.
-	execFixture(`DELETE FROM public.golang_migrations WHERE version BETWEEN 20200101000001 AND 20200101000007;
-ALTER TABLE public.golang_migrations DROP COLUMN protected;
-INSERT INTO public.golang_migrations(version,name,module,checksum,applied_at) VALUES
-(1,'baseline','legacy','79a7b973b9fb652dd51db4cbc4298e8a4dcfe471adf10998b79b0ed20826bf96','2023-01-01 UTC'),
-(2,'testing_type','legacy','20accabdd0778350127aa6f1b57d1f8bd82cea8602eb90111ae38db1d9ed0fa4','2023-02-01 UTC')`)
-	for _, cmd := range []string{"validate", "status", "dry-run"} {
-		runMigration(cmd)
-	}
-	assertTrue("SELECT count(*)=2 FROM public.golang_migrations WHERE version IN (1,2)")
-	if err := migration.Run(db, "check", io.Discard); err == nil {
-		t.Fatal("production accepted unconverted history")
-	}
-	runMigration("up")
-	runMigration("check")
-	assertTrue(`SELECT count(*)=6 FROM public.golang_migrations WHERE protected AND applied_at='2023-01-01 UTC'`)
-	assertTrue(`SELECT applied_at='2023-02-01 UTC' AND NOT protected FROM public.golang_migrations WHERE version=20200101000007`)
-	for i := versions; i > 6; i-- {
-		runMigration("down")
-	}
-	if err := migration.Run(db, "down", io.Discard); err == nil {
-		t.Fatal("rollback of adopted data accepted")
-	}
-	// Older integer-only history at 001 still needs the final index.
-	execFixture(`DELETE FROM public.golang_migrations;
-ALTER TABLE public.golang_migrations DROP COLUMN protected, DROP COLUMN checksum, DROP COLUMN module, ALTER COLUMN version TYPE integer;
-INSERT INTO public.golang_migrations(version,name) VALUES(1,'baseline')`)
-	if err := migration.Run(db, "check", io.Discard); err == nil {
-		t.Fatal("pending migration must block production startup")
-	}
-	runMigration("up")
-	assertTrue("SELECT to_regclass('testing.idx_testings_active_type_id') IS NOT NULL AND EXISTS(SELECT 1 FROM testing.v_testing)")
+	testExampleUpgrade(t, db, versions, runMigration) // starter:example
 	const email = "local@example.com"
 	const password = "temporary-test-password"
 	if err := auth.CreateUser(context.Background(), repo.New(db), email, []byte(password)); err != nil {
@@ -148,7 +107,7 @@ INSERT INTO public.golang_migrations(version,name) VALUES(1,'baseline')`)
 	}
 	const login = "mutation Login($input:LoginInput!){login(input:$input){access_token refresh_token}}"
 	vars := map[string]any{"input": map[string]any{"email": email, "password": password}}
-	const list = "{view_testing{id name}}"
+	const list = "{me{id role}}"
 	wrong := map[string]any{"input": map[string]any{"email": email, "password": "wrong-password-example"}}
 	if call(login, wrong, "", 401)["code"] != "INVALID_CREDENTIALS" {
 		t.Fatal("invalid login error")
@@ -157,6 +116,10 @@ INSERT INTO public.golang_migrations(version,name) VALUES(1,'baseline')`)
 	call("{__schema{queryType{name}}}", nil, "", 401)
 	tokens := call(login, vars, "", 200)["login"].(map[string]any)
 	access := tokens["access_token"].(string)
+	me := call(list, nil, access, 200)["me"].(map[string]any)
+	if me["id"] == "" || me["role"] != "user" {
+		t.Fatal("unexpected current user")
+	}
 	if os.Getenv("TEST_GENERATED_MODULE") == "1" {
 		const create = `mutation { createCiSample(input: {name:"Example"}) { id name } }`
 		call(create, nil, access, 403)
@@ -177,22 +140,7 @@ INSERT INTO public.golang_migrations(version,name) VALUES(1,'baseline')`)
 		call(`mutation($id:Int!){deleteCiSample(id:$id)}`, params, access, 200)
 		call(read, params, access, 404)
 	}
-	if len(call(list, nil, access, 200)["view_testing"].([]any)) != 1 {
-		t.Fatal("legacy list changed")
-	}
-	if err := db.Exec("INSERT INTO testing.testings(name,testing_type_id) VALUES ('Other',1), ('Zoo',1)").Error; err != nil {
-		t.Fatal(err)
-	}
-	second := call(`{testing_page(page:2,limit:1,sort_by:"name",sort_order:DESC){data{name} pagination{total_data total_page}}}`, nil, access, 200)["testing_page"].(map[string]any)
-	if second["data"].([]any)[0].(map[string]any)["name"] != "Testing 1" || second["pagination"].(map[string]any)["total_page"] != float64(3) {
-		t.Fatal("sorting or offset failed")
-	}
-	call("{__schema{queryType{name}}}", nil, access, 200)
-	call("{testing_page(limit:101){data{id}}}", nil, access, 400)
-	result := call(`{testing_page(page:1,limit:1,search:"TESTING",sort_by:"name",sort_order:DESC,testing_type_id:1){data{id testing_type{id name}} pagination{total_data total_page}}}`, nil, access, 200)["testing_page"].(map[string]any)
-	if result["pagination"].(map[string]any)["total_data"] != float64(1) || result["data"].([]any)[0].(map[string]any)["testing_type"].(map[string]any)["name"] != "Testing Hello" {
-		t.Fatal("page or type mismatch")
-	}
+	testExampleQueries(t, db, call, access) // starter:example
 	const refresh = "mutation Refresh($token:String!){refreshToken(refresh_token:$token){access_token refresh_token}}"
 	old := map[string]any{"token": tokens["refresh_token"]}
 	next := call(refresh, old, "", 200)["refreshToken"].(map[string]any)

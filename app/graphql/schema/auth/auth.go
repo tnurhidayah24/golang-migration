@@ -1,12 +1,30 @@
 package authSchema
 
 import (
+	"strconv"
+
 	"github.com/tnurhidayah24/golang-migration/app/context"
+	"github.com/tnurhidayah24/golang-migration/app/exception"
 	authResolver "github.com/tnurhidayah24/golang-migration/app/graphql/resolver/auth"
 	authTypeDef "github.com/tnurhidayah24/golang-migration/app/graphql/type-def/auth"
+	"github.com/tnurhidayah24/golang-migration/app/service/auth"
 
 	"github.com/graphql-go/graphql"
 )
+
+func MeSchema() *graphql.Field {
+	return &graphql.Field{
+		Type:        authTypeDef.CurrentUser,
+		Description: "ID dan role pengguna dari sesi aktif.",
+		Resolve: func(p graphql.ResolveParams) (any, error) {
+			user, ok := auth.CurrentUser(p.Context)
+			if !ok {
+				return nil, exception.ErrUnauthorized
+			}
+			return map[string]any{"id": strconv.FormatUint(user.UserID, 10), "role": user.Role}, nil
+		},
+	}
+}
 
 func LoginSchema() *graphql.Field {
 	return &graphql.Field{

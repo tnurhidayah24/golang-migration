@@ -5,8 +5,8 @@ import (
 	"github.com/graphql-go/graphql"
 	"github.com/tnurhidayah24/golang-migration/app/exception"
 	"github.com/tnurhidayah24/golang-migration/app/graphql/dataloader"
+	"github.com/tnurhidayah24/golang-migration/app/graphql/pagination"
 	service "github.com/tnurhidayah24/golang-migration/app/service/testing"
-	"github.com/tnurhidayah24/golang-migration/app/validation"
 )
 
 type testingResolver struct{ service *service.Service }
@@ -20,12 +20,7 @@ func (r *testingResolver) WithLoader(ctx context.Context) context.Context {
 	return dataloader.WithTypes(ctx, r.service.Types)
 }
 func (r *testingResolver) Resolve(p graphql.ResolveParams, paged bool) (any, error) {
-	q := validation.List{}
-	q.Page, _ = p.Args["page"].(int)
-	q.Limit, _ = p.Args["limit"].(int)
-	q.Search, _ = p.Args["search"].(string)
-	q.Sort, _ = p.Args["sort_by"].(string)
-	q.Order, _ = p.Args["sort_order"].(string)
+	q := pagination.List(p.Args)
 	if v, ok := p.Args["testing_type_id"].(int); ok {
 		if v <= 0 {
 			return nil, exception.ErrValidation

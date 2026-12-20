@@ -14,12 +14,3 @@ func Write(update bool)graphql.FieldConfigArgument{
  if update{args["id"]=ID()["id"]}
  return args
 }
-func Page()graphql.FieldConfigArgument{
- return graphql.FieldConfigArgument{
- "page":{Type:graphql.Int,DefaultValue:1},
- "limit":{Type:graphql.Int,DefaultValue:10},
- "search":{Type:graphql.String},
- "sort_by":{Type:graphql.String,DefaultValue:"id"},
- "sort_order":{Type:graphql.String,DefaultValue:"ASC"},
- }
-}

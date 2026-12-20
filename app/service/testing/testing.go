@@ -18,7 +18,7 @@ type Page struct {
 }
 
 func (s *Service) List(ctx context.Context, q validation.List, count bool) (Page, error) {
-	if err := q.Validate(); err != nil {
+	if err := q.Validate("testing_type_id"); err != nil {
 		return Page{}, err
 	}
 	rows, total, err := s.repo.List(ctx, q, count)

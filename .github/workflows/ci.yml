@@ -65,7 +65,12 @@ jobs:
       - name: Test generated CRUD in a temporary copy
         run: |
           project=$(mktemp -d)
-          cp -R app main.go go.mod go.sum compose.test.yaml Dockerfile .dockerignore "$project/"
+          if [ -d cmd/starter ]; then
+            project="$project/shop"
+            go run ./cmd/starter example.com/team/shop "$project"
+          else
+            cp -R app main.go go.mod go.sum compose.test.yaml Dockerfile .dockerignore "$project/"
+          fi
           cd "$project"
           go run . generate module ci_sample
           export TEST_GENERATED_MODULE=1

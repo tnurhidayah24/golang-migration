@@ -1,63 +1,102 @@
 # Go GraphQL dan PostgreSQL
 
 Gunakan Go 1.26.12 atau lebih baru untuk perintah lokal dan Docker Desktop
-dengan Compose v2. Lihat [generator modul](#generator-modul) dan
+dengan Compose v2. Mulai dari [CRUD GraphQL](#dari-modul-pertama-sampai-crud-graphql),
+[generator modul](#generator-modul) atau
 [CI dan template CD](#ci-dan-template-cd).
 
-## Mengganti nama modul Go setelah clone
+<!-- starter:source -->
+## Memulai proyek baru
 
-Jika memakai starter ini untuk proyek baru, lakukan langkah berikut dari
-root repo sebelum membuat modul pertama. Jika tetap memakai repo asli,
-lewati bagian ini.
-
-1. Tentukan path repo baru, misalnya `github.com/username/nama-proyek`.
-   Ganti contoh tersebut dengan path milikmu saat menjalankan perintah ini.
-
-   ```sh
-   go mod edit -module=github.com/username/nama-proyek
-   ```
-
-2. Di VS Code, tekan **Ctrl+Shift+H**. Ganti
-   `github.com/tnurhidayah24/golang-migration/` dengan
-   `github.com/username/nama-proyek/` di semua file `**/*.go`, termasuk
-   file tes. Generator membaca path baru dari `go.mod`.
-3. Periksa dependensi dan import setelah penggantian.
-
-   ```sh
-   go mod tidy
-   go test ./...
-   ```
-
-## Generator modul
-
-Jalankan dari root repo di Windows, di luar container Air yang memasang
-source sebagai read-only. Perintah pertama hanya mencetak rencana.
+Jalankan dari root starter kit dengan Go terpasang. Sesuaikan path modul Go
+dan folder tujuan. Folder induk harus ada dan folder tujuan harus baru.
 
 ```powershell
-go run . generate module product --dry-run
-go run . generate module product
-git status --short
+go run ./cmd/starter --dry-run github.com/username/toko ../toko
+go run ./cmd/starter github.com/username/toko ../toko
+cd ../toko
 ```
 
-Nama modul memakai huruf kecil snake_case, misalnya `order_item`.
-Setiap modul baru memiliki schema PostgreSQL sendiri dengan pola
-`<modul>.mod_<modul>`. Nama `public`, `information_schema` dan semua nama
-berawalan `pg_` tidak boleh dipakai.
-Generator membuat model, repository, service, resolver, schema, input,
-type definition, seed contoh dan migrasi up/down. Ia juga mendaftarkan
-modul di kedua root schema dan seeder. Migrasi ditemukan otomatis. Pertahankan komentar
-`// generate:...` saat mengedit file tersebut. File modul lama tidak ditimpa.
+Secara default, proyek baru menyertakan auth tanpa contoh `testing`.
+Untuk belajar dari contoh lengkap, gunakan perintah alternatif ini dari
+repo starter sebelum berpindah direktori.
 
-Generator tidak membuka database. **Air yang sedang berjalan dapat langsung
-memuat perubahan dan menerapkan migrasi development**. Jika ingin meninjau
-SQL terlebih dahulu, hentikan app sebelum menjalankan generator. Gunakan
-`docker compose up -d --build app` untuk image biasa setelah perubahan.
-**Cadangkan data sebelum rollback.** Migrasi down menghapus tabel beserta
-datanya, lalu menghapus schema jika kosong. Jika ada dependensi atau objek
-lain di schema, `RESTRICT` membuat transaksi rollback gagal tanpa menghapusnya.
+```powershell
+go run ./cmd/starter --with-testing github.com/username/latihan ../latihan
+```
 
-Contoh untuk modul `product` dengan tabel `product.mod_product`. Jalankan
-tiap operasi di tab Playground terpisah. Ganti ID dengan hasil create.
+Perintah ini menyesuaikan `go.mod`, import Go dan README, lalu membuat
+`.env` development dengan JWT secret dan password PostgreSQL acak.
+Riwayat Git, `.env` sumber dan perintah inisialisasi tetap di repo starter.
+Gunakan checkout starter bersih karena kode lain yang sudah ditambahkan
+ke `app/` juga ikut disalin. Inisialisasi tidak membuka database.
+
+### Melepas contoh testing
+
+Untuk proyek baru, gunakan perintah default di atas. Salinan tersebut
+menghilangkan query contoh, loader, seeder, model, service, repository,
+tes contoh dan empat migrasi `reference` serta `testing`. Gunakan database
+dan volume Compose baru. Riwayat yang sudah mencatat migrasi contoh akan
+ditolak oleh proyek tanpa contoh. Jangan menghapus volume proyek lama.
+Jika nama folder pernah dipakai proyek lain, beri nama Compose yang unik
+di `.env` proyek baru, misalnya `COMPOSE_PROJECT_NAME=toko_dev_01`.
+
+Jika proyek sudah berjalan, hapus lebih dulu pendaftaran `view_testing`
+dan `testing_page` di `root-query.go`, wiring dan loader di `root-schema.go`,
+serta pemanggilan seed contoh di `seeder.go`. Daftar file contoh ada di
+`isExample` pada `cmd/starter/main.go`. Sesuaikan tes terkait dan periksa
+dependensi modul lain sebelum melepas file. **Pertahankan semua migrasi
+yang sudah diterapkan.** Jika tabel juga perlu dihapus, gunakan migrasi
+baru setelah mencadangkan data dan memeriksa foreign key serta view.
+<!-- starter:end -->
+
+## Dari modul pertama sampai CRUD GraphQL
+
+Contoh ini memakai proyek baru dan database development kosong. Jika
+`.env` belum tersedia, ikuti [setup konfigurasi](#menjalankan-aplikasi).
+Pastikan Docker Desktop aktif dan port 5432 serta 8000 tersedia.
+Jalankan perintah berikut dari folder proyek. Hentikan Air terlebih dahulu
+agar migrasi bisa ditinjau sebelum diterapkan.
+
+```powershell
+docker compose up -d --wait db
+go run . generate module product --dry-run
+go run . generate module product
+go run . migrate validate --files
+go run . migrate dry-run
+```
+
+Setelah meninjau SQL di `app/database/migration/modules/product/`, buat akun
+lokal dan beri role admin untuk mencoba operasi tulis. Masukkan password
+15–256 byte saat diminta. Jangan menyimpan password di kode.
+
+```powershell
+go run . migrate up
+go run . create-user kamu@example.com
+go run . set-role kamu@example.com admin
+go test ./...
+go run .
+```
+
+Biarkan terminal terakhir berjalan. Buka [Playground](http://localhost:8000/)
+dan ikuti [langkah login](#login). Tempel access token di **HTTP HEADERS**
+pada setiap tab yang membutuhkan autentikasi.
+
+```json
+{ "Authorization": "Bearer ACCESS_TOKEN" }
+```
+
+Periksa akun aktif dengan query ini. Field `role` harus bernilai `admin`
+untuk mutation produk.
+
+```graphql
+query { me { id role } }
+```
+
+Jalankan operasi berikut **satu per satu**. Ganti angka `2` dengan ID
+yang dikembalikan oleh `createProduct`. Seeder development mungkin sudah
+mengisi satu produk. Jika mendapat 401, periksa access token. Untuk 403,
+periksa role melalui `me`.
 
 ```graphql
 mutation { createProduct(input: {name: "Kopi"}) { id name } }
@@ -69,7 +108,34 @@ mutation { updateProduct(id: 2, input: {name: "Kopi susu"}) { id name } }
 mutation { deleteProduct(id: 2) }
 ```
 
-Query memerlukan login, mutation memerlukan role `admin`. Sesuaikan
+## Generator modul
+
+Nama modul memakai huruf kecil snake_case, misalnya `order_item`.
+Setiap modul baru memiliki schema PostgreSQL sendiri dengan pola
+`<modul>.mod_<modul>`. Nama `public`, `information_schema` dan semua nama
+berawalan `pg_` tidak boleh dipakai.
+Generator membuat model, repository, service, resolver, schema, input,
+type definition, seed contoh dan migrasi up/down. Ia juga mendaftarkan
+modul di kedua root schema dan seeder. Migrasi ditemukan otomatis. Pertahankan komentar
+`// generate:...` saat mengedit file tersebut. File modul lama tidak ditimpa.
+
+Generator modul tidak membuka database. **Air yang sedang berjalan dapat langsung
+memuat perubahan dan menerapkan migrasi development**. Jika ingin meninjau
+SQL terlebih dahulu, hentikan app sebelum menjalankan generator. Gunakan
+`docker compose up -d --build app` untuk image biasa setelah perubahan.
+**Cadangkan data sebelum rollback.** Migrasi down menghapus tabel beserta
+datanya, lalu menghapus schema jika kosong. Jika ada dependensi atau objek
+lain di schema, `RESTRICT` membuat transaksi rollback gagal tanpa menghapusnya.
+
+Untuk menambah field setelah generate, ubah model di `app/database/models/product`,
+jalankan [model-first](#model-first-untuk-artikel-multibahasa), lalu sesuaikan
+input, type definition, resolver, service, dan repository untuk field tersebut.
+Perubahan model tidak otomatis menambah akses API. Helper `app/graphql/pagination`
+menyediakan argumen, pembacaan parameter, tipe halaman dan perhitungan total.
+Kolom sortir tambahan harus terdaftar eksplisit melalui `q.Validate("nama_kolom")`
+di service. Gunakan nama kolom tetap dari kode.
+
+Pada modul hasil generator, query memerlukan login dan mutation memerlukan role `admin`. Sesuaikan
 `root-query.go` dan `root-mutation.go` untuk mengganti hak akses. Format
 awal modul memiliki ID dan nama. Sesuaikan template di `app/generator/templates`
 untuk kebutuhan domain lain.
@@ -185,6 +251,12 @@ global sehingga tabel referensi tersedia sebelum tabel yang memakainya.
 | 20200101000001 | auth | Tabel users dan indeks email |
 | 20200101000002 | auth | Tabel sessions dan indeks sesi |
 | 20200101000003 | auth | Tabel refresh_tokens dan indeks sesi token |
+
+<!-- starter:begin -->
+Migrasi untuk modul contoh `testing` dan referensinya
+
+| Timestamp | Modul | Objek |
+| --- | --- | --- |
 | 20200101000004 | reference | Tabel testing_types |
 | 20200101000005 | testing | Tabel testings |
 | 20200101000006 | testing | View v_testing |
@@ -217,6 +289,8 @@ Enam versi hasil konversi 001 dilindungi dari `down` melalui kolom
 Jika database berisi tabel lama tanpa riwayat, versi lokal 003 dan seterusnya,
 atau riwayat yang tidak cocok, rekonsiliasi secara manual sebelum upgrade.
 Jangan menghapus tabel riwayat untuk memaksa migrasi.
+
+<!-- starter:end -->
 
 ### Model-first untuk artikel multibahasa
 
@@ -384,6 +458,15 @@ Di HTTP HEADERS masukkan access_token hasil login.
 { "Authorization": "Bearer ACCESS_TOKEN" }
 ```
 
+Untuk membaca identitas dan role sesi saat ini, jalankan:
+
+```graphql
+query { me { id role } }
+```
+
+<!-- starter:begin -->
+Jika menyertakan contoh `testing`, coba query ini.
+
 ```graphql
 {
   view_testing {
@@ -414,6 +497,8 @@ Kedua query menerima page (1–1000000), limit (1–100), search (maksimum
 (positif), sort_by (id, name, created_at, testing_type_id), dan sort_order
 (ASC atau DESC). Default limit adalah 10 untuk testing_page dan 100 untuk
 view_testing. DataLoader menggabungkan pencarian testing_type per request.
+
+<!-- starter:end -->
 
 ## Refresh token
 
@@ -461,9 +546,9 @@ field asli, termasuk ketika klien memakai alias. Contoh pilihan untuk satu field
 (gunakan salah satu):
 
 ```go
-"view_testing": middleware.Auth(testingSchema.ViewTestingSchema()),
-"view_testing": middleware.Role("admin", testingSchema.ViewTestingSchema()),
-"view_testing": middleware.Public(testingSchema.ViewTestingSchema()),
+"view_product": middleware.Auth(features.Product.Get()),
+"view_product": middleware.Role("admin", features.Product.Get()),
+"view_product": middleware.Public(features.Product.Get()),
 ```
 
 - `Public` melewati pemeriksaan access token. Login tetap memeriksa password dan refreshToken memeriksa refresh token.
@@ -487,12 +572,12 @@ untuk mendapatkan UserID dan Role saat perlu membatasi data per pengguna.
 
 Ikuti pola `LoginSchema()` di `app/graphql/schema/auth/auth.go`. Buat fungsi
 schema per operasi di folder fitur terkait, lalu hubungkan ke resolver dan
-tipe hasilnya. Misalnya, setelah membuat `CreateTestingSchema()`, impor
-`testingSchema` seperti di `root-query.go` dan tambahkan baris berikut ke
-`mutationFields` di `app/graphql/schema/root-mutation.go`.
+tipe hasilnya. Misalnya, tambahkan method `Publish()` pada `Fields` di
+`app/graphql/schema/product/product.go`, lalu daftarkan di `mutationFields`
+pada `app/graphql/schema/root-mutation.go`.
 
 ```go
-"createTesting": middleware.Role("admin", testingSchema.CreateTestingSchema()),
+"publishProduct": middleware.Role("admin", features.Product.Publish()),
 ```
 
 Middleware membaca daftar ini otomatis. Pada konfigurasi awal hanya `login`
@@ -501,7 +586,7 @@ dan `refreshToken` yang ditandai publik.
 ## Alur kode dan error API
 
 Root schema menentukan akses. Resolver menerjemahkan input dan hasil GraphQL.
-Service di `app/service/auth` dan `app/service/testing` menjalankan aturan bisnis.
+Service di `app/service/auth` dan modul lain menjalankan aturan bisnis.
 Repository di `app/database/repo` menangani SQL. Untuk mengambil pengguna aktif,
 impor `github.com/tnurhidayah24/golang-migration/app/service/auth`.
 

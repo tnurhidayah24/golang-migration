@@ -1,6 +1,7 @@
 package {{name}}
 
 import (
+ "{{base}}/app/graphql/pagination"
  "github.com/graphql-go/graphql"
  "gorm.io/gorm"
  repo "{{base}}/app/database/repo/{{name}}"
@@ -13,7 +14,7 @@ import (
 type Fields struct{r *resolver.Resolver}
 func New(db *gorm.DB)*Fields{return &Fields{r:resolver.New(service.New(repo.New(db)))}}
 func(f *Fields)Get()*graphql.Field{return &graphql.Field{Type:types.Item,Args:input.ID(),Resolve:f.r.Get}}
-func(f *Fields)Page()*graphql.Field{return &graphql.Field{Type:types.Page,Args:input.Page(),Resolve:f.r.Page}}
+func(f *Fields)Page()*graphql.Field{return &graphql.Field{Type:types.Page,Args:pagination.Arguments(10),Resolve:f.r.Page}}
 func(f *Fields)Create()*graphql.Field{return &graphql.Field{Type:types.Item,Args:input.Write(false),Resolve:f.r.Save}}
 func(f *Fields)Update()*graphql.Field{return &graphql.Field{Type:types.Item,Args:input.Write(true),Resolve:f.r.Save}}
 func(f *Fields)Delete()*graphql.Field{return &graphql.Field{Type:graphql.Boolean,Args:input.ID(),Resolve:f.r.Delete}}

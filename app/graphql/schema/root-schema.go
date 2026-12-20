@@ -5,24 +5,23 @@ import (
 
 	"github.com/graphql-go/graphql"
 	appcontext "github.com/tnurhidayah24/golang-migration/app/context"
-	testingSchema "github.com/tnurhidayah24/golang-migration/app/graphql/schema/testing"
+	testingSchema "github.com/tnurhidayah24/golang-migration/app/graphql/schema/testing" // starter:example
 	"gorm.io/gorm"
 	// generate:imports
 )
 
 type modules struct {
-	Testing *testingSchema.Fields
+	Testing *testingSchema.Fields // starter:example
 	// generate:modules
 }
 
 func InitGraphQLSchema(db *gorm.DB) (graphql.Schema, appcontext.Policies, func(context.Context) context.Context, error) {
 	features := modules{
-		Testing: testingSchema.New(db),
+		Testing: testingSchema.New(db), // starter:example
 		// generate:wire
 	}
-	prepareCtx := func(ctx context.Context) context.Context {
-		return features.Testing.WithLoader(ctx)
-	}
+	var prepareCtx func(context.Context) context.Context
+	prepareCtx = features.Testing.WithLoader // starter:example
 	middleware := appcontext.NewAccess()
 	rootQuery := initRootQuery(middleware, features)
 	rootMutation := initRootMutation(middleware, features)
