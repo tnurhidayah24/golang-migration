@@ -410,3 +410,13 @@ jalankan `docker compose up -d app` atau mulai ulang proses Go lokal.
 - Body JSON dibatasi 16 KiB. Kirim POST ke `/`. Satu request hanya boleh berisi satu operasi dengan satu field utama.
 - PostgreSQL menyimpan akun, sesi dan hash refresh token di schema `auth`. Baris sesi kedaluwarsa tidak dihapus otomatis.
 - Gunakan HTTPS, database dan kunci terpisah untuk produksi. Mengganti JWT_SECRET membatalkan tanda tangan access token lama. Refresh token tetap berlaku sampai sesi dicabut atau kedaluwarsa.
+
+## Catatan skala ke multi-replica / microservice
+
+Konfigurasi default repo ini siap dipakai sebagai single-instance (*modular monolith* full GraphQL). Saat nanti menjalankan beberapa replika atau memecah modul menjadi *subgraph* microservice tersendiri, tinjau hal berikut:
+
+- **Rate limiter & trusted proxy (`app/context/middleware.go`, `app/app.go`)**: Pembatasan `limits` saat ini disimpan di memori per proses, dan `SetTrustedProxies(nil)` membaca `r.RemoteAddr` langsung. Pada multi-replica, pindahkan rate limiting ke GraphQL Gateway/reverse proxy atau Redis, lalu sesuaikan `SetTrustedProxies` agar IP klien asli tetap terbaca.
+- **Aturan fragment & root field GraphQL (`app/context/middleware.go`)**: Parser saat ini hanya mengizinkan satu operasi dengan satu field utama dan menolak `FragmentDefinition` di luar mode `development`. Jika nanti service berada di belakang GraphQL Router/Federation yang mengirim fragment, longgarkan aturan tersebut khusus untuk traffic internal dari gateway.
+- **Pemisahan Auth Service & kunci JWT**: Gunakan satu Auth Service untuk mengelola login, rotasi refresh token, dan schema `auth`. Service domain lain cukup memverifikasi token — pertimbangkan beralih dari `JWT_SECRET` simetris ke asymmetric key (RS256/EdDSA) agar service lain cukup memegang *public key*.
+- **Isolasi schema & pool PostgreSQL (`app/utils/database.go`, `app/database/migration/migration.go`)**: Hindari `JOIN` SQL lintas schema antar modul agar tiap modul mudah dipisahkan. Migrasi sudah terlindungi `pg_advisory_xact_lock`, tetapi di produksi tetap jalankan `migrate up` sebagai langkah deploy terpisah sebelum replika baru naik. Saat jumlah replika bertambah, atur `SetMaxOpenConns` pada connection pool agar tidak melebihi batas `max_connections` PostgreSQL.
+- **Header `X-Request-ID` (`app/logger/logger.go`)**: Logger sudah aman untuk kedua mode (meneruskan tepat satu header `X-Request-ID` yang valid berukuran 1–64 karakter `[a-zA-Z0-9_-]`, dan membuat ID acak baru jika tidak ada atau tidak valid). Di belakang reverse proxy/gateway, pastikan header `X-Request-ID` dari internet publik selalu ditimpa dengan ID baru di pintu depan.
