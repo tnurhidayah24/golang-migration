@@ -394,6 +394,10 @@ didahulukan dari `.env`. Nilai opsional berikut berlaku jika tidak diatur.
 | --- | --- | --- |
 | ACCESS_TOKEN_TTL | 15m | Masa berlaku access token |
 | SESSION_TTL | 168h | Batas umur sesi sejak login |
+| SESSION_CLEANUP_ENABLED | true | Aktifkan pembersihan sesi otomatis (`true` atau `false`) |
+| SESSION_CLEANUP_INTERVAL | 24h | Jeda antarjadwal pembersihan sejak server dimulai |
+| SESSION_RETENTION | 168h | Lama menyimpan sesi setelah kedaluwarsa atau dicabut |
+| SESSION_CLEANUP_BATCH_SIZE | 1000 | Maksimum sesi per transaksi (1–10000) |
 | QUERY_TIMEOUT | 5s | Batas waktu context GraphQL dan database |
 | API_RATE_LIMIT | 120 | Request per menit per IP |
 | LOGIN_RATE_LIMIT | 5 | Percobaan login per menit per IP |
@@ -408,8 +412,42 @@ jalankan `docker compose up -d app` atau mulai ulang proses Go lokal.
 - `APP_ENV=production` menonaktifkan ketiganya. Ini juga mode default jika APP_ENV kosong.
 - Batas per IP dihitung per proses, termasuk login berhasil. Klien di balik proxy dapat berbagi kuota.
 - Body JSON dibatasi 16 KiB. Kirim POST ke `/`. Satu request hanya boleh berisi satu operasi dengan satu field utama.
-- PostgreSQL menyimpan akun, sesi dan hash refresh token di schema `auth`. Baris sesi kedaluwarsa tidak dihapus otomatis.
+- PostgreSQL menyimpan akun, sesi dan hash refresh token di schema `auth`.
 - Gunakan HTTPS, database dan kunci terpisah untuk produksi. Mengganti JWT_SECRET membatalkan tanda tangan access token lama. Refresh token tetap berlaku sampai sesi dicabut atau kedaluwarsa.
+
+### Pembersihan sesi
+
+Server Go menjalankan job di latar belakang tanpa endpoint tambahan.
+Secara default, pemeriksaan pertama berjalan 24 jam setelah server mulai,
+lalu setiap 24 jam. Restart mengulang hitungan interval. Jika server sering
+direstart, gunakan interval yang lebih pendek dari waktu aktif server.
+
+Sesi langsung ditolak saat kedaluwarsa atau dicabut. Masa retensi hanya
+mengatur penyimpanan data. Misalnya, sesi yang dicabut saat logout hari
+Senin pukul 10.00 dapat dihapus mulai Senin berikutnya pukul 10.00
+dengan retensi `168h`, meskipun waktu kedaluwarsanya lebih lama.
+
+**Penghapusan bersifat permanen.** Job menghapus baris `auth.sessions`
+beserta seluruh hash refresh token terkait melalui `ON DELETE CASCADE`.
+Akun dan riwayat rotasi sesi aktif tetap tersimpan untuk mendeteksi
+pemakaian ulang token. Atur `SESSION_CLEANUP_ENABLED=false` untuk
+menonaktifkan job, termasuk sebelum menjalankan versi ini pada database
+lama jika riwayat sesi masih diperlukan.
+
+Setiap batch memakai transaksi dengan batas waktu 30 detik. PostgreSQL
+advisory lock membatasi penghapusan ke satu instance pada satu waktu.
+Job memproses batch berikutnya selama batch sebelumnya penuh. Jika lock
+sedang dipegang instance lain, job berhenti untuk jadwal tersebut.
+Saat shutdown, server membatalkan pekerjaan dan menunggu job berhenti
+sebelum menutup koneksi database.
+
+Periksa log `session_cleanup` atau `session_cleanup_failed` dan nilai
+`sessions_deleted` untuk melihat jumlah sesi yang berhasil dihapus.
+Jika terjadi kegagalan, job mencoba lagi pada jadwal berikutnya.
+
+```sh
+docker compose logs app | grep session_cleanup
+```
 
 ## Catatan skala ke multi-replica / microservice
 

@@ -22,6 +22,7 @@ import (
 	"github.com/tnurhidayah24/golang-migration/app/exception"
 	auth "github.com/tnurhidayah24/golang-migration/app/graphql/resolver/auth"
 	"github.com/tnurhidayah24/golang-migration/app/graphql/schema"
+	"github.com/tnurhidayah24/golang-migration/app/jobs"
 	"github.com/tnurhidayah24/golang-migration/app/logger"
 	authService "github.com/tnurhidayah24/golang-migration/app/service/auth"
 	"github.com/tnurhidayah24/golang-migration/app/utils"
@@ -31,9 +32,10 @@ import (
 )
 
 type App struct {
-	server   *http.Server
-	pool     *sql.DB
-	draining atomic.Bool
+	server     *http.Server
+	pool       *sql.DB
+	draining   atomic.Bool
+	runCleanup func(stdctx.Context)
 }
 
 func New(cfg config.Config) (*App, error) {
@@ -110,14 +112,25 @@ func New(cfg config.Config) (*App, error) {
 		MaxHeaderBytes:    16 << 10,
 	}
 	a.server = server
+	a.runCleanup = func(ctx stdctx.Context) {
+		jobs.RunSessionCleanup(ctx, cfg.Cleanup, sessions.CleanupSessions)
+	}
 	initialized = true
 	return a, nil
 }
 
 func (a *App) Run() error {
 	ctx, stop := signal.NotifyContext(stdctx.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	defer a.pool.Close()
+	cleanupDone := make(chan struct{})
+	go func() {
+		defer close(cleanupDone)
+		a.runCleanup(ctx)
+	}()
+	defer func() {
+		stop()
+		<-cleanupDone
+	}()
 	done := make(chan error, 1)
 	go func() { done <- a.server.ListenAndServe() }()
 	slog.Info("server_start", "address", a.server.Addr)

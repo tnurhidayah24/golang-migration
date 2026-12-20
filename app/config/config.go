@@ -26,6 +26,11 @@ type Auth struct {
 	Key                   []byte
 	AccessTTL, SessionTTL time.Duration
 }
+type SessionCleanup struct {
+	Enabled             bool
+	Interval, Retention time.Duration
+	BatchSize           int
+}
 type API struct {
 	Development              bool
 	Address                  string
@@ -36,6 +41,7 @@ type Config struct {
 	Database Database
 	API      API
 	Auth     Auth
+	Cleanup  SessionCleanup
 }
 
 func value(key, fallback string) string {
@@ -105,12 +111,24 @@ func Load() (Config, error) {
 	if c.API.LoginLimit, err = integer("LOGIN_RATE_LIMIT", 5, 1000000); err != nil {
 		return c, err
 	}
+	switch value("SESSION_CLEANUP_ENABLED", "true") {
+	case "true":
+		c.Cleanup.Enabled = true
+	case "false":
+	default:
+		return c, errors.New("SESSION_CLEANUP_ENABLED must be true or false")
+	}
+	if c.Cleanup.BatchSize, err = integer("SESSION_CLEANUP_BATCH_SIZE", 1000, 10000); err != nil {
+		return c, err
+	}
 	for _, item := range []struct {
 		key, defaultValue string
 		dest              *time.Duration
 	}{
 		{"ACCESS_TOKEN_TTL", "15m", &c.Auth.AccessTTL},
 		{"SESSION_TTL", "168h", &c.Auth.SessionTTL},
+		{"SESSION_CLEANUP_INTERVAL", "24h", &c.Cleanup.Interval},
+		{"SESSION_RETENTION", "168h", &c.Cleanup.Retention},
 		{"QUERY_TIMEOUT", "5s", &c.API.QueryTimeout},
 	} {
 		d, err := time.ParseDuration(value(item.key, item.defaultValue))

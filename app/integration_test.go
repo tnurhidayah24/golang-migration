@@ -143,6 +143,48 @@ func TestPostgresFlow(t *testing.T) {
 	const refresh = "mutation Refresh($token:String!){refreshToken(refresh_token:$token){access_token refresh_token}}"
 	old := map[string]any{"token": tokens["refresh_token"]}
 	next := call(refresh, old, "", 200)["refreshToken"].(map[string]any)
+	t.Run("cleanup", func(t *testing.T) {
+		ctx := context.Background()
+		r := repo.New(db)
+		svc := auth.New(r, cfg.Auth)
+		if err := db.Exec(`
+			INSERT INTO auth.sessions(id,user_id,expires_at,revoked_at)
+			SELECT fixture.id,u.id,fixture.expires,fixture.revoked
+			FROM auth.users u CROSS JOIN (VALUES
+				('expired',now()-interval '8 days',NULL),
+				('revoked',now()+interval '1 day',now()-interval '8 days'),
+				('recent_expiry',now()-interval '1 day',NULL),
+				('recent_revoke',now()+interval '1 day',now()-interval '1 day')
+			) AS fixture(id,expires,revoked) WHERE u.email = ?`, email).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Exec(`INSERT INTO auth.refresh_tokens(hash,session_id,used)
+			VALUES ('fixture1','expired',true),('fixture2','revoked',false)`).Error; err != nil {
+			t.Fatal(err)
+		}
+		blocker := db.Begin()
+		defer blocker.Rollback()
+		if err := blocker.Exec("SELECT pg_advisory_xact_lock(70702002)").Error; err != nil {
+			t.Fatal(err)
+		}
+		const retention = 7 * 24 * time.Hour
+		if n, err := svc.CleanupSessions(ctx, retention, 1); err != nil || n != 0 {
+			t.Fatalf("concurrent cleanup: deleted %d, error %v", n, err)
+		}
+		if err := blocker.Rollback().Error; err != nil {
+			t.Fatal(err)
+		}
+		if n, err := svc.CleanupSessions(ctx, retention, 1); err != nil || n != 2 {
+			t.Fatalf("cleanup: deleted %d, error %v", n, err)
+		}
+		var ok bool
+		if err := db.Raw(`SELECT
+			(SELECT count(*) FROM auth.sessions WHERE id IN ('recent_expiry','recent_revoke')) = 2
+			AND NOT EXISTS (SELECT 1 FROM auth.refresh_tokens WHERE session_id IN ('expired','revoked'))`).Scan(&ok).Error; err != nil || !ok {
+			t.Fatalf("retention or cascade failed: %v", err)
+		}
+	})
+	call(list, nil, next["access_token"].(string), 200)
 	call(refresh, old, "", 401)
 	call(list, nil, next["access_token"].(string), 401)
 	access = call(login, vars, "", 200)["login"].(map[string]any)["access_token"].(string)
