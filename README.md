@@ -45,7 +45,7 @@ Setiap modul baru memiliki schema PostgreSQL sendiri dengan pola
 berawalan `pg_` tidak boleh dipakai.
 Generator membuat model, repository, service, resolver, schema, input,
 type definition, seed contoh dan migrasi up/down. Ia juga mendaftarkan
-modul di kedua root schema, seeder, dan daftar migrasi. Pertahankan komentar
+modul di kedua root schema dan seeder. Migrasi ditemukan otomatis. Pertahankan komentar
 `// generate:...` saat mengedit file tersebut. File modul lama tidak ditimpa.
 
 Generator tidak membuka database. **Air yang sedang berjalan dapat langsung
@@ -170,9 +170,111 @@ Perintah CLI `seed` mengisi data contoh secara eksplisit. Untuk rollback, hentik
 app dan jalankan `docker compose run --rm --no-deps app ./golang-migration migrate down`.
 Perintah tersebut membatalkan satu versi. Baseline 001 mengadopsi tabel lama
 dan tidak bisa dihapus dengan down. Versi 002 menambah indeks filter jenis.
-Riwayat tersimpan di `public.golang_migrations`. Tambahkan file SQL baru
-di `app/database/migration/table` atau `view`, kemudian tambahkan entri terakhir
-di `migration.go`. Jangan mengubah urutan atau isi migrasi yang sudah diterapkan.
+Riwayat tersimpan di `public.golang_migrations`. Saat upgrade dari versi lama,
+jalankan `migrate up` sekali sebelum startup production, meski baru ada 001 dan 002.
+Perintah ini mengubah kolom versi menjadi `bigint` dan mengisi `module` serta
+`checksum` untuk riwayat lama. Nama, nomor, dan waktu penerapan 001 dan 002
+tetap sama. File asli di `table/` dan `view/` dibekukan. Jika ada migrasi lokal
+bernomor 003 atau lebih dengan format lama, rekonsiliasi riwayat itu dulu.
+Engine menolak riwayat yang tidak cocok. Jangan menghapus tabel riwayat.
+
+### Model-first untuk artikel multibahasa
+
+Gunakan Go dan database development dari root repo. Hentikan app Air selama
+meninjau SQL agar hot reload tidak menerapkannya otomatis. Biarkan database
+berjalan. Untuk modul yang sudah ada, lewati perintah `generate module`.
+
+```powershell
+docker compose stop app
+docker compose up -d --wait db
+go run . generate module article
+go run . migrate dry-run
+go run . migrate up
+```
+
+Tambahkan file `app/database/models/article/translation.go` di modul tersebut.
+Contoh ini memakai `int32` untuk mencocokkan ID `serial` tabel utama.
+
+```go
+package article
+
+type ArticleTranslation struct {
+    ID           uint64
+    ArticleID    int32   `gorm:"not null;uniqueIndex:ux_article_language"`
+    Article      Article `gorm:"foreignKey:ArticleID;constraint:OnDelete:CASCADE"`
+    LanguageCode string  `gorm:"size:10;not null;uniqueIndex:ux_article_language"`
+    Title        string  `gorm:"size:255;not null"`
+    Content      string
+}
+
+func (ArticleTranslation) TableName() string { return "article.article_translations" }
+```
+
+Jalankan pratinjau, lalu buat file dan periksa SQL up **dan** down sebelum menerapkan.
+
+```powershell
+go run . migrate diff article --dry-run
+go run . migrate diff article
+go run . migrate validate
+go run . migrate dry-run
+go run . migrate up
+go run . migrate status
+```
+
+Setiap artikel dapat memiliki satu baris per bahasa. Bahasa baru cukup ditambahkan
+sebagai data. Tabel tambahan tidak otomatis membuka operasi GraphQL baru.
+
+Tanpa argumen modul, `go run . migrate diff` memeriksa semua modul. Jalankan
+dari checkout tepercaya dengan Go terpasang. Perintah mengompilasi program
+sementara untuk membaca model GORM di `app/database/models/<modul>/`, lalu
+membandingkannya dengan katalog PostgreSQL dalam transaksi baca-saja.
+Database harus sudah mengikuti seluruh migrasi repo. Gunakan database
+development tanpa perubahan SQL di luar migrasi. Image runtime hanya memuat
+binary dan SQL tertanam, sehingga pembuatan diff dilakukan di mesin developer.
+
+- Gunakan struct publik dengan metode `TableName()` eksplisit. Struct publik
+  dengan field `ID` juga terdeteksi memakai penamaan GORM, kecuali nama
+  berakhiran `View`. Simpan DTO terpisah dari folder model.
+- Diff mendukung schema, tabel dan kolom baru, pelebaran `varchar`, indeks
+  sederhana atau unik, serta foreign key `belongs to` satu schema pada kolom
+  baru. Kolom wajib pada tabel berisi data perlu strategi default atau backfill.
+- Diff belum membandingkan seluruh definisi objek. Gunakan migrasi manual
+  untuk rename, drop, perubahan default, nullability, perubahan tipe lainnya,
+  indeks lama dengan nama sama, relasi lintas schema, view, atau transformasi data.
+  Jangan menafsirkan hasil kosong sebagai bukti seluruh schema identik.
+
+### Migrasi SQL manual dan validasi
+
+```powershell
+go run . generate migration article add_thumbnail --dry-run
+go run . generate migration article add_thumbnail
+```
+
+Isi kedua file di `app/database/migration/modules/article/`. File yang hanya
+berisi komentar TODO ditolak. Nama file mengikuti pola
+`YYYYMMDDHHMMSS_deskripsi.up.sql` dan `.down.sql` dalam UTC. Urutan berlaku
+global lintas modul. Versi duplikat atau sisipan sebelum versi yang telah
+diterapkan ditolak. Jika dua branch berbenturan, beri versi baru pada pasangan
+yang belum diterapkan. Commit kedua file bersama perubahan model.
+
+| Perintah | Fungsi |
+| --- | --- |
+| `go run . migrate validate --files` | Periksa nama, pasangan, versi, isi dasar dan checksum legacy tanpa database |
+| `go run . migrate validate` | Cocokkan riwayat dan checksum dengan database, termasuk SQL down |
+| `go run . migrate status` | Tampilkan versi applied dan pending |
+| `go run . migrate dry-run` | Tampilkan SQL up yang pending tanpa menjalankannya |
+| `go run . migrate check` | Gagal jika upgrade riwayat atau migrasi masih pending |
+| `go run . migrate up` | Terapkan semua versi pending sesuai urutan |
+| `go run . migrate down` | Batalkan satu versi terakhir selain 001 |
+
+Checksum SHA-256 menormalkan CRLF ke LF. Jangan edit file yang sudah diterapkan.
+Validasi file tidak menjalankan SQL. Uji migrasi pada PostgreSQL sementara.
+Setiap versi beserta catatan riwayatnya berjalan dalam satu transaksi.
+Jika versi kedua gagal, versi pertama tetap tersimpan. Hindari `BEGIN`,
+`COMMIT`, `ROLLBACK` dan operasi yang tidak dapat berjalan dalam transaksi
+seperti `CREATE INDEX CONCURRENTLY`. Gunakan koneksi PostgreSQL langsung
+atau session pooling karena advisory lock dipegang sepanjang proses.
+Bangun ulang binary atau image setelah file SQL berubah.
 
 ## Hot reload, log, dan kesehatan
 

@@ -28,10 +28,25 @@ func main() {
 }
 func run(args []string) error {
 	if len(args) > 0 && args[0] == "generate" {
-		if (len(args) != 3 && len(args) != 4) || args[1] != "module" || (len(args) == 4 && args[3] != "--dry-run") {
-			return errors.New("usage: generate module NAME [--dry-run]")
+		dry := args[len(args)-1] == "--dry-run"
+		if dry {
+			args = args[:len(args)-1]
 		}
-		return generator.Generate(".", args[2], len(args) == 4, os.Stdout)
+		if len(args) == 4 && args[1] == "migration" {
+			return generator.Migration(".", args[2], args[3], dry, os.Stdout)
+		}
+		if len(args) != 3 || args[1] != "module" {
+			return errors.New("usage: generate module NAME [--dry-run] | generate migration MODULE DESCRIPTION [--dry-run]")
+		}
+		return generator.Generate(".", args[2], dry, os.Stdout)
+	}
+	if len(args) >= 2 && args[0] == "migrate" {
+		if args[1] == "diff" {
+			return generator.Diff(args[2:])
+		}
+		if len(args) == 3 && args[1] == "validate" && args[2] == "--files" {
+			return migration.ValidateFiles()
+		}
 	}
 	if len(args) == 0 {
 		cfg, err := config.Load()
@@ -61,7 +76,7 @@ func run(args []string) error {
 		if err := migration.Run(db, args[1], os.Stdout); err != nil {
 			return err
 		}
-		if args[1] != "status" {
+		if args[1] == "up" || args[1] == "down" {
 			fmt.Println("Migration complete")
 		}
 		return nil
@@ -89,7 +104,7 @@ func run(args []string) error {
 		}
 		fmt.Println("User created")
 	default:
-		return errors.New("usage: migrate up|down|status | seed | create-user EMAIL | set-role EMAIL ROLE")
+		return errors.New("usage: migrate up|down|status|validate|dry-run|diff | seed | create-user EMAIL | set-role EMAIL ROLE")
 	}
 	return nil
 }

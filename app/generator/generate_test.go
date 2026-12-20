@@ -10,7 +10,7 @@ import (
 
 func TestPlanAndRegistration(t *testing.T) {
 	root := t.TempDir()
-	for _, name := range []string{"go.mod", "app/graphql/schema/root-query.go", "app/graphql/schema/root-mutation.go", "app/graphql/schema/root-schema.go", "app/database/migration/migration.go", "app/database/seeder/seeder.go"} {
+	for _, name := range []string{"go.mod", "app/database/migration/modules/README.md", "app/graphql/schema/root-query.go", "app/graphql/schema/root-mutation.go", "app/graphql/schema/root-schema.go", "app/database/seeder/seeder.go"} {
 		b, err := os.ReadFile(filepath.Join("..", "..", name))
 		if err != nil {
 			t.Fatal(err)
@@ -41,11 +41,11 @@ func TestPlanAndRegistration(t *testing.T) {
 		}
 		table := `"` + name + `".mod_` + name
 		for file, want := range map[string][]string{
-			"migration/table/*_" + name + ".up.sql":   {`CREATE SCHEMA IF NOT EXISTS "` + name + `";`, "CREATE TABLE " + table + " ("},
-			"migration/table/*_" + name + ".down.sql": {"DROP TABLE IF EXISTS " + table + " RESTRICT;", `DROP SCHEMA IF EXISTS "` + name + `" RESTRICT;`},
-			"models/" + name + "/" + name + ".go":     {`return "` + name + ".mod_" + name + `"`},
-			"repo/" + name + "/" + name + ".go":       {".Table(model.", "{}.TableName())"},
-			"seeder/seed_" + name + ".go":             {"tx.Table(row.TableName())"},
+			"migration/modules/" + name + "/*_create_" + name + ".up.sql":   {`CREATE SCHEMA IF NOT EXISTS "` + name + `";`, "CREATE TABLE " + table + " ("},
+			"migration/modules/" + name + "/*_create_" + name + ".down.sql": {"DROP TABLE IF EXISTS " + table + " RESTRICT;", `DROP SCHEMA IF EXISTS "` + name + `" RESTRICT;`},
+			"models/" + name + "/" + name + ".go":                           {`return "` + name + ".mod_" + name + `"`},
+			"repo/" + name + "/" + name + ".go":                             {".Table(model.", "{}.TableName())"},
+			"seeder/seed_" + name + ".go":                                   {"tx.Table(row.TableName())"},
 		} {
 			files, err := filepath.Glob(filepath.Join(root, "app/database", file))
 			if err != nil || len(files) != 1 {

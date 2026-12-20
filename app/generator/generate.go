@@ -1,4 +1,4 @@
-// Package generator scaffolds a module from the repository root without opening a database.
+// Package generator scaffolds modules, SQL migrations and model-based changes.
 package generator
 
 import (
@@ -6,9 +6,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
-	"go/ast"
 	"go/format"
-	"go/parser"
 	"go/token"
 	"io"
 	"os"
@@ -16,6 +14,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/tnurhidayah24/golang-migration/app/database/migration"
 )
 
 //go:embed templates/*.tmpl
@@ -26,33 +26,11 @@ type change struct {
 	before, after []byte
 }
 
-func nextVersion(src []byte) (int, error) {
-	f, err := parser.ParseFile(token.NewFileSet(), "migration.go", src, 0)
-	if err != nil {
-		return 0, err
-	}
-	for _, decl := range f.Decls {
-		g, ok := decl.(*ast.GenDecl)
-		if !ok || g.Tok != token.VAR {
-			continue
-		}
-		for _, spec := range g.Specs {
-			v := spec.(*ast.ValueSpec)
-			if len(v.Names) == 1 && v.Names[0].Name == "steps" && len(v.Values) == 1 {
-				if list, ok := v.Values[0].(*ast.CompositeLit); ok {
-					return len(list.Elts) + 1, nil
-				}
-			}
-		}
-	}
-	return 0, errors.New("migration steps not found")
-}
-
 func Generate(root, name string, dry bool, out io.Writer) error {
 	if len(name) > 40 || !regexp.MustCompile("^[a-z][a-z0-9]*(_[a-z][a-z0-9]*)*$").MatchString(name) || !filepath.IsLocal(name) || token.Lookup(name).IsKeyword() {
 		return errors.New("use a lowercase snake_case module name, up to 40 characters")
 	}
-	if name == "public" || name == "information_schema" || strings.HasPrefix(name, "pg_") {
+	if !migration.ValidModule(name) {
 		return errors.New("reserved PostgreSQL schema name")
 	}
 	parts := strings.Split(name, "_")
@@ -73,22 +51,11 @@ func Generate(root, name string, dry bool, out io.Writer) error {
 		return errors.New("invalid go.mod")
 	}
 	base := fields[1]
-	const migration = "app/database/migration/migration.go"
-	source, err := os.ReadFile(filepath.Join(root, migration))
+	prefix, err := migrationPrefix(root, name, "create_"+name)
 	if err != nil {
 		return err
 	}
-	n, err := nextVersion(source)
-	if err != nil {
-		return err
-	}
-	version := fmt.Sprintf("%03d", n)
-	prefix := "app/database/migration/table/" + version + "_"
-	existing, err := filepath.Glob(filepath.Join(root, prefix+"*.sql"))
-	if err != nil || len(existing) > 0 {
-		return fmt.Errorf("migration %s is already in use", version)
-	}
-	render := strings.NewReplacer("{{base}}", base, "{{name}}", name, "{{Title}}", title, "{{version}}", version).Replace
+	render := strings.NewReplacer("{{base}}", base, "{{name}}", name, "{{Title}}", title).Replace
 	var changes []change
 	add := func(path string, old, data []byte) error {
 		if strings.HasSuffix(path, ".go") {
@@ -110,8 +77,8 @@ func Generate(root, name string, dry bool, out io.Writer) error {
 		"types":    "graphql/type-def/{{name}}/{{name}}.go",
 		"input":    "graphql/input/{{name}}/{{name}}.go",
 		"seed":     "database/seeder/seed_{{name}}.go",
-		"up":       "database/migration/table/{{version}}_{{name}}.up.sql",
-		"down":     "database/migration/table/{{version}}_{{name}}.down.sql",
+		"up":       prefix + ".up.sql",
+		"down":     prefix + ".down.sql",
 	}
 	for key, path := range files {
 		path = "app/" + render(path)
@@ -127,7 +94,7 @@ func Generate(root, name string, dry bool, out io.Writer) error {
 		}
 	}
 	edits := map[string]map[string]string{
-		migration:                       {"steps": `{"create_{{name}}",[]string{"table/{{version}}_{{name}}.up.sql"},"table/{{version}}_{{name}}.down.sql"},`},
+
 		"app/database/seeder/seeder.go": {"seed": "if err:=Seed{{Title}}(tx);err!=nil{return err}"},
 		"app/graphql/schema/root-schema.go": {
 			"imports": `{{name}}Schema "{{base}}/app/graphql/schema/{{name}}"`,

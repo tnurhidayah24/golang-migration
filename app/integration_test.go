@@ -41,6 +41,30 @@ func TestPostgresFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := versions; i > 1; i-- {
+		if i == 2 {
+			// Reproduce the pre-upgrade integer history with both legacy versions applied.
+			var original time.Time
+			if err := db.Raw("SELECT applied_at FROM public.golang_migrations WHERE version=2").Scan(&original).Error; err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Exec("ALTER TABLE public.golang_migrations DROP COLUMN checksum, DROP COLUMN module, ALTER COLUMN version TYPE integer").Error; err != nil {
+				t.Fatal(err)
+			}
+			for _, cmd := range []string{"validate", "status", "dry-run", "up", "validate"} {
+				if err := migration.Run(db, cmd, io.Discard); err != nil {
+					t.Fatal(cmd, err)
+				}
+			}
+			var intact bool
+			if err := db.Raw("SELECT count(*)=2 FROM public.golang_migrations WHERE version IN (1,2) AND module='legacy' AND length(checksum)=64 AND pg_typeof(version)='bigint'::regtype AND (version=1 OR applied_at=?)", original).Scan(&intact).Error; err != nil || !intact {
+				t.Fatalf("legacy history changed: %v", err)
+			}
+			for j := versions; j > 2; j-- {
+				if err := migration.Run(db, "down", io.Discard); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
 		if err := migration.Run(db, "down", io.Discard); err != nil {
 			t.Fatal(err)
 		}

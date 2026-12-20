@@ -34,6 +34,7 @@ jobs:
           fi
       - run: go mod verify
       - run: go vet ./...
+      - run: go run . migrate validate --files
       - run: go test -race -count=1 ./...
       - name: Vulnerability scan
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
@@ -51,6 +52,8 @@ jobs:
           docker compose -f compose.yaml -f compose.dev.yaml config --quiet
       - name: PostgreSQL integration tests
         run: docker compose -f compose.test.yaml up --build --exit-code-from tests --attach tests
+      - name: Test migration CLI and model diff on disposable PostgreSQL
+        run: docker compose -f compose.test.yaml run --rm tests sh app/database/migration/testdata/verify.sh
       - name: Remove disposable test stack
         if: always()
         run: docker compose -f compose.test.yaml down
