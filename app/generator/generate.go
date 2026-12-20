@@ -52,13 +52,16 @@ func Generate(root, name string, dry bool, out io.Writer) error {
 	if len(name) > 40 || !regexp.MustCompile("^[a-z][a-z0-9]*(_[a-z][a-z0-9]*)*$").MatchString(name) || !filepath.IsLocal(name) || token.Lookup(name).IsKeyword() {
 		return errors.New("use a lowercase snake_case module name, up to 40 characters")
 	}
+	if name == "public" || name == "information_schema" || strings.HasPrefix(name, "pg_") {
+		return errors.New("reserved PostgreSQL schema name")
+	}
 	parts := strings.Split(name, "_")
 	for i, s := range parts {
 		parts[i] = strings.ToUpper(s[:1]) + s[1:]
 	}
 	title := strings.Join(parts, "")
 	switch title {
-	case "Auth", "Testing", "TestingType", "Pagination", "TestingPage", "Query", "Mutation", "Tokens", "SortOrder", "LoginInput", "LogoutResult", "References":
+	case "Auth", "Testing", "TestingType", "Pagination", "TestingPage", "Query", "Mutation", "Tokens", "SortOrder", "LoginInput", "LogoutResult", "Reference", "References":
 		return errors.New("reserved module name")
 	}
 	mod, err := os.ReadFile(filepath.Join(root, "go.mod"))

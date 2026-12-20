@@ -18,15 +18,12 @@ import (
 	"github.com/tnurhidayah24/golang-migration/app/context"
 	"github.com/tnurhidayah24/golang-migration/app/database/migration"
 	authRepo "github.com/tnurhidayah24/golang-migration/app/database/repo/auth"
-	testingRepo "github.com/tnurhidayah24/golang-migration/app/database/repo/testing"
 	"github.com/tnurhidayah24/golang-migration/app/database/seeder"
 	"github.com/tnurhidayah24/golang-migration/app/exception"
 	auth "github.com/tnurhidayah24/golang-migration/app/graphql/resolver/auth"
-	testingResolver "github.com/tnurhidayah24/golang-migration/app/graphql/resolver/testing"
 	"github.com/tnurhidayah24/golang-migration/app/graphql/schema"
 	"github.com/tnurhidayah24/golang-migration/app/logger"
 	authService "github.com/tnurhidayah24/golang-migration/app/service/auth"
-	testingService "github.com/tnurhidayah24/golang-migration/app/service/testing"
 	"github.com/tnurhidayah24/golang-migration/app/utils"
 
 	"github.com/gin-gonic/gin"
@@ -68,12 +65,11 @@ func New(cfg config.Config) (*App, error) {
 		}
 	}
 	sessions := authService.New(authRepo.New(db), cfg.Auth)
-	resolver := testingResolver.NewTestingResolver(testingService.New(testingRepo.NewTestingRepository(db)))
-	gqlSchema, policies, err := schema.InitGraphQLSchema(db)
+	gqlSchema, policies, prepareCtx, err := schema.InitGraphQLSchema(db)
 	if err != nil {
 		return nil, fmt.Errorf("GraphQL schema: %w", err)
 	}
-	api := context.GraphQL(gqlSchema, policies, resolver, auth.New(sessions), sessions, cfg.API)
+	api := context.GraphQL(gqlSchema, policies, prepareCtx, auth.New(sessions), sessions, cfg.API)
 	gin.SetMode(gin.ReleaseMode)
 	router := gin.New()
 	router.SetTrustedProxies(nil)

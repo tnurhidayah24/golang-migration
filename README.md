@@ -16,6 +16,9 @@ git status --short
 ```
 
 Nama modul memakai huruf kecil snake_case, misalnya `order_item`.
+Setiap modul baru memiliki schema PostgreSQL sendiri dengan pola
+`<modul>.mod_<modul>`. Nama `public`, `information_schema` dan semua nama
+berawalan `pg_` tidak boleh dipakai.
 Generator membuat model, repository, service, resolver, schema, input,
 type definition, seed contoh dan migrasi up/down. Ia juga mendaftarkan
 modul di kedua root schema, seeder, dan daftar migrasi. Pertahankan komentar
@@ -25,9 +28,11 @@ Generator tidak membuka database. **Air yang sedang berjalan dapat langsung
 memuat perubahan dan menerapkan migrasi development**. Jika ingin meninjau
 SQL terlebih dahulu, hentikan app sebelum menjalankan generator. Gunakan
 `docker compose up -d --build app` untuk image biasa setelah perubahan.
-SQL down modul menghapus tabel beserta datanya. Tinjau sebelum rollback.
+**Cadangkan data sebelum rollback.** Migrasi down menghapus tabel beserta
+datanya, lalu menghapus schema jika kosong. Jika ada dependensi atau objek
+lain di schema, `RESTRICT` membuat transaksi rollback gagal tanpa menghapusnya.
 
-Contoh untuk modul `product` dengan tabel `public.mod_product`. Jalankan
+Contoh untuk modul `product` dengan tabel `product.mod_product`. Jalankan
 tiap operasi di tab Playground terpisah. Ganti ID dengan hasil create.
 
 ```graphql

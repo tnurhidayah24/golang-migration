@@ -9,8 +9,8 @@ import (
 
 func initRootQuery(middleware *context.Access, features modules) graphql.ObjectConfig {
 	queryFields := graphql.Fields{
-		"testing_page": middleware.Auth(testingSchema.TestingPageSchema()),
-		"view_testing": middleware.Auth(testingSchema.ViewTestingSchema()),
+		"testing_page": middleware.Auth(testingSchema.TestingPageSchema(features.testing)),
+		"view_testing": middleware.Auth(testingSchema.ViewTestingSchema(features.testing)),
 		// generate:queries
 	}
 	return graphql.ObjectConfig{

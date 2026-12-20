@@ -1,22 +1,32 @@
 package schema
 
 import (
+	"context"
+
 	"github.com/graphql-go/graphql"
-	"github.com/tnurhidayah24/golang-migration/app/context"
+	appcontext "github.com/tnurhidayah24/golang-migration/app/context"
+	testingRepo "github.com/tnurhidayah24/golang-migration/app/database/repo/testing"
+	testingResolver "github.com/tnurhidayah24/golang-migration/app/graphql/resolver/testing"
+	testingService "github.com/tnurhidayah24/golang-migration/app/service/testing"
 	"gorm.io/gorm"
 	// generate:imports
 )
 
 type modules struct {
+	testing testingResolver.TestingResolver
 	// generate:modules
 }
 
-// initial graphql schema
-func InitGraphQLSchema(db *gorm.DB) (graphql.Schema, context.Policies, error) {
+func InitGraphQLSchema(db *gorm.DB) (graphql.Schema, appcontext.Policies, func(context.Context) context.Context, error) {
+	repo := testingRepo.NewTestingRepository(db)
 	features := modules{
+		testing: testingResolver.NewTestingResolver(testingService.New(repo)),
 		// generate:wire
 	}
-	middleware := context.NewAccess()
+	prepareCtx := func(ctx context.Context) context.Context {
+		return features.testing.WithLoader(ctx)
+	}
+	middleware := appcontext.NewAccess()
 	rootQuery := initRootQuery(middleware, features)
 	rootMutation := initRootMutation(middleware, features)
 
@@ -25,5 +35,5 @@ func InitGraphQLSchema(db *gorm.DB) (graphql.Schema, context.Policies, error) {
 		Mutation: graphql.NewObject(rootMutation),
 	}
 	schema, err := graphql.NewSchema(schemaConfig)
-	return schema, middleware.Policies(rootQuery, rootMutation), err
+	return schema, middleware.Policies(rootQuery, rootMutation), prepareCtx, err
 }

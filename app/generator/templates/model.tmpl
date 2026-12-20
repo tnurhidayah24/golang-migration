@@ -4,4 +4,4 @@ type {{Title}} struct {
  ID int `gorm:"primaryKey"`
  Name string
 }
-func ({{Title}}) TableName() string {return "public.mod_{{name}}"}
+func ({{Title}}) TableName() string {return "{{name}}.mod_{{name}}"}

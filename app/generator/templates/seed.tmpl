@@ -7,5 +7,5 @@ import (
 
 func Seed{{Title}}(tx *gorm.DB) error {
  row:=model.{{Title}}{Name:"Sample {{Title}}"}
- return tx.Where("name = ?",row.Name).FirstOrCreate(&row).Error
+ return tx.Table(row.TableName()).Where("name = ?",row.Name).FirstOrCreate(&row).Error
 }

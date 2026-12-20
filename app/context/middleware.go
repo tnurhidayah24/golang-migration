@@ -18,16 +18,12 @@ import (
 	"github.com/tnurhidayah24/golang-migration/app/config"
 	"github.com/tnurhidayah24/golang-migration/app/exception"
 	auth "github.com/tnurhidayah24/golang-migration/app/graphql/resolver/auth"
-	testingResolver "github.com/tnurhidayah24/golang-migration/app/graphql/resolver/testing"
 	authService "github.com/tnurhidayah24/golang-migration/app/service/auth"
 )
 
 type resolverKey int
 
-const (
-	TestingResolverKey resolverKey = iota + 1
-	AuthResolverKey
-)
+const AuthResolverKey resolverKey = 2
 
 type limits struct {
 	mu     sync.Mutex
@@ -105,7 +101,7 @@ func validSelection(set *ast.SelectionSet, depth int) bool {
 	return true
 }
 
-func GraphQL(schema graphql.Schema, policies Policies, resolver testingResolver.TestingResolver, authResolver *auth.Resolver, sessions *authService.Service, cfg config.API) http.Handler {
+func GraphQL(schema graphql.Schema, policies Policies, prepareCtx func(context.Context) context.Context, authResolver *auth.Resolver, sessions *authService.Service, cfg config.API) http.Handler {
 	var limit limits
 	slots := make(chan struct{}, 4)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -182,9 +178,10 @@ func GraphQL(schema graphql.Schema, policies Policies, resolver testingResolver.
 				return
 			}
 		}
-		ctx = resolver.WithLoader(ctx)
-		ctx = context.WithValue(ctx, TestingResolverKey, resolver)
 		ctx = context.WithValue(ctx, AuthResolverKey, authResolver)
+		if prepareCtx != nil {
+			ctx = prepareCtx(ctx)
+		}
 		result := graphql.Do(graphql.Params{Schema: schema, RequestString: req.Query, OperationName: req.OperationName, VariableValues: req.Variables, Context: ctx})
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			exception.Write(w, ctx.Err())
